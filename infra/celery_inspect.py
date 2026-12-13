@@ -1,7 +1,6 @@
 """Best-effort Celery broker inspect for infra dashboards."""
 from __future__ import annotations
 
-import os
 from typing import Any
 
 
@@ -24,11 +23,8 @@ def celery_worker_inspect_snapshot(*, timeout: float = 1.0) -> dict[str, Any]:
 
     Returns ``workers`` list keyed by Celery hostname (e.g. ``general@host``).
     """
-    from celery import Celery
+    from celery_app import celery_app as client
 
-    broker = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
-    backend = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
-    client = Celery("infra_celery_inspect", broker=broker, backend=backend)
     try:
         inspect = client.control.inspect(timeout=timeout)
         active = inspect.active() or {}

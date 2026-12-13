@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from celery import Celery
+from celery_app import celery_app as _celery
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -29,9 +29,6 @@ from utils.studio_sessions import (
 
 router = APIRouter(tags=["studio"])
 
-_CELERY_BROKER = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
-_CELERY_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
-_celery = Celery("livehouse_studio", broker=_CELERY_BROKER, backend=_CELERY_BACKEND)
 
 _RUNNING = frozenset(
     {"QUEUED", "CLAIMED", "PREPROCESSING", "INFERENCING", "POSTPROCESSING", "FAILED_RETRYABLE"}

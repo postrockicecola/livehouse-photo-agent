@@ -14,7 +14,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from celery import Celery
+from celery_app import BROKER_URL as _CELERY_BROKER
+from celery_app import RESULT_BACKEND as _CELERY_BACKEND
+from celery_app import celery_app as celery_client
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -52,9 +54,6 @@ from utils.luma_brain import brain_connect
 router = APIRouter()
 
 SERVER_BUILD = "orientation-debug-v2"
-_CELERY_BROKER = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
-_CELERY_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
-celery_client = Celery("livehouse_api", broker=_CELERY_BROKER, backend=_CELERY_BACKEND)
 _FILM_RENDER_SLOTS = threading.BoundedSemaphore(
     max(1, int(os.getenv("LIVEHOUSE_API_FILM_RENDER_SLOTS", "2")))
 )

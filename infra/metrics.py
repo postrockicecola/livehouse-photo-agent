@@ -448,12 +448,8 @@ def provider_runtime_metrics() -> dict[str, Any]:
 
 
 def queue_backlog_snapshot() -> dict[str, Any]:
-    from celery import Celery
-    import os
+    from celery_app import celery_app as client
 
-    broker = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
-    backend = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
-    client = Celery("infra_metrics", broker=broker, backend=backend)
     try:
         inspect = client.control.inspect(timeout=1.0)
         active = inspect.active() or {}
