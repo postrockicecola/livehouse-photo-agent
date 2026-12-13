@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import logging
 import random
 import time
@@ -122,6 +123,15 @@ def log_stage3_inference_queue_metrics(
     )
 
 
+def _predict_accepts_context(predict: Callable[..., Any]) -> bool:
+    """True when ``predict`` takes the trace/job keyword context (current clients do)."""
+    try:
+        params = inspect.signature(predict).parameters
+    except (TypeError, ValueError):
+        return True
+    return "trace_id" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
 def _run_inference(
     inference_client: Stage3InferenceClient,
     image_path: str,
@@ -138,23 +148,24 @@ def _run_inference(
     ctx = dict(log_context or {})
     md_extra = dict(inference_extra_metadata or {})
     if isinstance(inference_client, Stage3PredictClient):
-        try:
-            return inference_client.predict(
-                image_path,
-                prompt,
-                priority=queue_priority,
-                trace_id=ctx.get("trace_id"),
-                job_id=ctx.get("job_id"),
-                session_id=ctx.get("session_id"),
-                photo_id=ctx.get("photo_id"),
-                worker_id=ctx.get("worker_id"),
-                provider=ctx.get("provider"),
-                model_name=ctx.get("model"),
-                inference_extra_metadata=md_extra if md_extra else None,
-            )
-        except TypeError:
+        # Decide by signature, not by catching TypeError: a TypeError raised *inside* predict
+        # must surface instead of silently re-running (and re-billing) the inference.
+        if not _predict_accepts_context(inference_client.predict):
             # Backward compatibility: legacy LivehouseVLM signature.
             return inference_client.predict(image_path, prompt, priority=queue_priority)
+        return inference_client.predict(
+            image_path,
+            prompt,
+            priority=queue_priority,
+            trace_id=ctx.get("trace_id"),
+            job_id=ctx.get("job_id"),
+            session_id=ctx.get("session_id"),
+            photo_id=ctx.get("photo_id"),
+            worker_id=ctx.get("worker_id"),
+            provider=ctx.get("provider"),
+            model_name=ctx.get("model"),
+            inference_extra_metadata=md_extra if md_extra else None,
+        )
     if isinstance(inference_client, Stage3InferRouter):
         req = InferenceRequest(
             image_path=image_path,
@@ -757,6 +768,78 @@ def _timing_slice_from_response(response: Dict[str, Any], wall_sec: float) -> tu
     return qw, max(0.0, wall_sec - qw)
 
 
+def _stage3_latency_extra(
+    base: dict[str, Any] | None,
+    *,
+    elapsed_s: float,
+    acc: dict[str, float],
+    response: dict[str, Any],
+) -> dict[str, Any]:
+    """``stage3_meta`` extra: queue/model/postprocess split plus provider token counts."""
+    out = dict(base or {})
+    qw = acc["queue_wait_sec"]
+    mi = acc["model_infer_sec"]
+    post_s = max(0.0, elapsed_s - qw - mi)
+    out["latency_breakdown"] = {
+        "queue_wait_sec": round(qw, 2),
+        "model_infer_sec": round(mi, 2),
+        "postprocess_sec": round(post_s, 2),
+    }
+    # Capture token usage from the provider response metadata so the model_runs
+    # ledger can store prompt/completion token counts for cost attribution.
+    try:
+        rm = dict(response.get("metadata") or {})
+        pt = rm.get("prompt_eval_count") or rm.get("prompt_tokens")  # Ollama / vLLM
+        ct = rm.get("eval_count") or rm.get("completion_tokens")
+        if pt is not None:
+            out["prompt_tokens"] = int(pt)
+        if ct is not None:
+            out["completion_tokens"] = int(ct)
+    except Exception:
+        pass
+    return out
+
+
+def _accumulate_inference_timing(acc: dict[str, float], response: dict[str, Any], wall_sec: float) -> None:
+    """Add queue-wait / model-infer seconds of a successful inference call to ``acc``."""
+    if inference_status_ok(str(response.get("status") or "")):
+        qwi, mis = _timing_slice_from_response(response, wall_sec)
+        acc["queue_wait_sec"] += qwi
+        acc["model_infer_sec"] += mis
+
+
+def _response_is_degraded(response: dict[str, Any]) -> bool:
+    return (
+        bool(response.get("is_fallback"))
+        or str(response.get("status") or "").strip().upper() == "DEGRADED"
+        or bool((response.get("metadata") or {}).get("degraded"))
+    )
+
+
+def _stage3_error_result(reason: str, *, stage3_meta: dict[str, Any], fast: bool) -> dict[str, Any]:
+    """Error-shaped Stage3 row (same keys/order as before; fast mode adds score/verdict slots)."""
+    out: dict[str, Any] = {"score": 0}
+    if fast:
+        out["fast_ai_score"] = 0.0
+    out["reason"] = reason
+    if fast:
+        out["verdict"] = ""
+    out.update(
+        {
+            "tags": [],
+            "dimensions": {},
+            "dimensions_raw": {},
+            "weakness": "",
+            "dimension_comments": {},
+            "editing_suggestions": [],
+            "stage3_postprocess": None,
+            "stage3_meta": stage3_meta,
+            "error": True,
+        }
+    )
+    return out
+
+
 def analyze_stage3_fast(
     inference_client: Stage3InferenceClient,
     config: Dict[str, Any],
@@ -805,29 +888,8 @@ def analyze_stage3_fast(
     response: Dict[str, Any] = {}
 
     def _latency_breakdown_extra(base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        out = dict(base or {})
-        tot_s = _elapsed_ms() / 1000.0
-        qw = acc["queue_wait_sec"]
-        mi = acc["model_infer_sec"]
-        post_s = max(0.0, tot_s - qw - mi)
-        out["latency_breakdown"] = {
-            "queue_wait_sec": round(qw, 2),
-            "model_infer_sec": round(mi, 2),
-            "postprocess_sec": round(post_s, 2),
-        }
-        # Capture token usage from the provider response metadata so the model_runs
-        # ledger can store prompt/completion token counts for cost attribution.
-        try:
-            rm = dict(response.get("metadata") or {})
-            pt = rm.get("prompt_eval_count") or rm.get("prompt_tokens")  # Ollama / vLLM
-            ct = rm.get("eval_count") or rm.get("completion_tokens")
-            if pt is not None:
-                out["prompt_tokens"] = int(pt)
-            if ct is not None:
-                out["completion_tokens"] = int(ct)
-        except Exception:
-            pass
-        return out
+        # Closure (not a direct call) so ``response`` is read at call time, after reassignment.
+        return _stage3_latency_extra(base, elapsed_s=_elapsed_ms() / 1000.0, acc=acc, response=response)
 
     try:
         prompt_primary = build_stage3_fast_prompt(
@@ -851,10 +913,7 @@ def analyze_stage3_fast(
                 inference_extra_metadata=inference_extra_metadata,
             )
             iw1 = time.perf_counter()
-        if inference_status_ok(str(response.get("status") or "")):
-            qwi, mis = _timing_slice_from_response(response, iw1 - iw0)
-            acc["queue_wait_sec"] += qwi
-            acc["model_infer_sec"] += mis
+        _accumulate_inference_timing(acc, response, iw1 - iw0)
 
         if not inference_status_ok(str(response.get("status") or "")):
             if retry_count < max_retries and _vlm_response_retryable(response):
@@ -880,19 +939,9 @@ def analyze_stage3_fast(
                     _infer_acc=acc,
                     fast_num_predict=fast_num_predict,
                 )
-            return {
-                "score": 0,
-                "fast_ai_score": 0.0,
-                "reason": f"API Error: {response.get('error', 'Unknown error')}",
-                "verdict": "",
-                "tags": [],
-                "dimensions": {},
-                "dimensions_raw": {},
-                "weakness": "",
-                "dimension_comments": {},
-                "editing_suggestions": [],
-                "stage3_postprocess": None,
-                "stage3_meta": _stage3_meta(
+            return _stage3_error_result(
+                f"API Error: {response.get('error', 'Unknown error')}",
+                stage3_meta=_stage3_meta(
                     attempt=retry_count,
                     max_retries=max_retries,
                     blur_eff=blur_eff,
@@ -901,8 +950,8 @@ def analyze_stage3_fast(
                     extra=_latency_breakdown_extra({"error_detail": str(response.get("error", ""))[:300]}),
                     prompt_profile=prompt_profile,
                 ),
-                "error": True,
-            }
+                fast=True,
+            )
 
         raw_content = response.get("text", "").strip()
         clean_json = clean_json_response(raw_content)
@@ -935,10 +984,7 @@ def analyze_stage3_fast(
                 inference_extra_metadata=retry_md,
             )
             iw3 = time.perf_counter()
-            if inference_status_ok(str(response_r.get("status") or "")):
-                qwi, mis = _timing_slice_from_response(response_r, iw3 - iw2)
-                acc["queue_wait_sec"] += qwi
-                acc["model_infer_sec"] += mis
+            _accumulate_inference_timing(acc, response_r, iw3 - iw2)
             parse_note["parse_attempts"] = 2
             if inference_status_ok(str(response_r.get("status") or "")):
                 raw_r = response_r.get("text", "").strip()
@@ -959,11 +1005,7 @@ def analyze_stage3_fast(
         if parse_note.get("parse_attempts") == 2 and response_r is not None:
             src_resp = response_r
 
-        degraded_inf = (
-            bool(src_resp.get("is_fallback"))
-            or str(src_resp.get("status") or "").strip().upper() == "DEGRADED"
-            or bool((src_resp.get("metadata") or {}).get("degraded"))
-        )
+        degraded_inf = _response_is_degraded(src_resp)
         if degraded_inf and outcome == "success":
             outcome = "degraded_inference"
 
@@ -1040,19 +1082,9 @@ def analyze_stage3_fast(
             )
 
         logger.error("Fast analysis failed after %s retries: %s", max_retries, e)
-        return {
-            "score": 0,
-            "fast_ai_score": 0.0,
-            "reason": f"Error: {type(e).__name__}",
-            "verdict": "",
-            "tags": [],
-            "dimensions": {},
-            "dimensions_raw": {},
-            "weakness": "",
-            "dimension_comments": {},
-            "editing_suggestions": [],
-            "stage3_postprocess": None,
-            "stage3_meta": _stage3_meta(
+        return _stage3_error_result(
+            f"Error: {type(e).__name__}",
+            stage3_meta=_stage3_meta(
                 attempt=retry_count,
                 max_retries=max_retries,
                 blur_eff=blur_eff,
@@ -1063,8 +1095,8 @@ def analyze_stage3_fast(
                 ),
                 prompt_profile=prompt_profile,
             ),
-            "error": True,
-        }
+            fast=True,
+        )
 
 
 def _mirror_bilingual_from_parsed_verdict(raw: Any) -> Dict[str, str]:
@@ -1125,27 +1157,8 @@ def analyze_with_dimensions(
     response: Dict[str, Any] = {}
 
     def _latency_breakdown_extra(base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        out = dict(base or {})
-        tot_s = _elapsed_ms() / 1000.0
-        qw = acc["queue_wait_sec"]
-        mi = acc["model_infer_sec"]
-        post_s = max(0.0, tot_s - qw - mi)
-        out["latency_breakdown"] = {
-            "queue_wait_sec": round(qw, 2),
-            "model_infer_sec": round(mi, 2),
-            "postprocess_sec": round(post_s, 2),
-        }
-        try:
-            rm = dict(response.get("metadata") or {})
-            pt = rm.get("prompt_eval_count") or rm.get("prompt_tokens")
-            ct = rm.get("eval_count") or rm.get("completion_tokens")
-            if pt is not None:
-                out["prompt_tokens"] = int(pt)
-            if ct is not None:
-                out["completion_tokens"] = int(ct)
-        except Exception:
-            pass
-        return out
+        # Closure (not a direct call) so ``response`` is read at call time, after reassignment.
+        return _stage3_latency_extra(base, elapsed_s=_elapsed_ms() / 1000.0, acc=acc, response=response)
 
     try:
         weights_base = ConfigLoader.get_evaluation_weights(config, blur_eff)
@@ -1203,10 +1216,7 @@ def analyze_with_dimensions(
                 inference_extra_metadata=inference_extra_metadata,
             )
             iw1 = time.perf_counter()
-        if inference_status_ok(str(response.get("status") or "")):
-            qwi, mis = _timing_slice_from_response(response, iw1 - iw0)
-            acc["queue_wait_sec"] += qwi
-            acc["model_infer_sec"] += mis
+        _accumulate_inference_timing(acc, response, iw1 - iw0)
 
         if not inference_status_ok(str(response.get("status") or "")):
             if retry_count < max_retries and _vlm_response_retryable(response):
@@ -1233,17 +1243,9 @@ def analyze_with_dimensions(
                     stage3_cache=stage3_cache,
                     image_phash=image_phash,
                 )
-            return {
-                "score": 0,
-                "reason": f"API Error: {response.get('error', 'Unknown error')}",
-                "tags": [],
-                "dimensions": {},
-                "dimensions_raw": {},
-                "weakness": "",
-                "dimension_comments": {},
-                "editing_suggestions": [],
-                "stage3_postprocess": None,
-                "stage3_meta": _stage3_meta(
+            return _stage3_error_result(
+                f"API Error: {response.get('error', 'Unknown error')}",
+                stage3_meta=_stage3_meta(
                     attempt=retry_count,
                     max_retries=max_retries,
                     blur_eff=blur_eff,
@@ -1252,8 +1254,8 @@ def analyze_with_dimensions(
                     extra=_latency_breakdown_extra({"error_detail": str(response.get("error", ""))[:300]}),
                     prompt_profile=prompt_profile,
                 ),
-                "error": True,
-            }
+                fast=False,
+            )
 
         raw_content = response.get("text", "").strip()
         clean_json = clean_json_response(raw_content)
@@ -1288,10 +1290,7 @@ def analyze_with_dimensions(
                 inference_extra_metadata=retry_md,
             )
             iw3 = time.perf_counter()
-            if inference_status_ok(str(response_r.get("status") or "")):
-                qwi, mis = _timing_slice_from_response(response_r, iw3 - iw2)
-                acc["queue_wait_sec"] += qwi
-                acc["model_infer_sec"] += mis
+            _accumulate_inference_timing(acc, response_r, iw3 - iw2)
             parse_note["parse_attempts"] = 2
             if inference_status_ok(str(response_r.get("status") or "")):
                 raw_r = response_r.get("text", "").strip()
@@ -1325,11 +1324,7 @@ def analyze_with_dimensions(
         if parse_note.get("parse_attempts") == 2 and response_r is not None:
             src_resp = response_r
 
-        degraded_inf = (
-            bool(src_resp.get("is_fallback"))
-            or str(src_resp.get("status") or "").strip().upper() == "DEGRADED"
-            or bool((src_resp.get("metadata") or {}).get("degraded"))
-        )
+        degraded_inf = _response_is_degraded(src_resp)
         if degraded_inf and outcome == "success":
             outcome = "degraded_inference"
 
@@ -1458,17 +1453,9 @@ def analyze_with_dimensions(
             )
 
         logger.error("Analysis failed after %s retries: %s", max_retries, e)
-        return {
-            "score": 0,
-            "reason": f"Error: {type(e).__name__}",
-            "tags": [],
-            "dimensions": {},
-            "dimensions_raw": {},
-            "weakness": "",
-            "dimension_comments": {},
-            "editing_suggestions": [],
-            "stage3_postprocess": None,
-            "stage3_meta": _stage3_meta(
+        return _stage3_error_result(
+            f"Error: {type(e).__name__}",
+            stage3_meta=_stage3_meta(
                 attempt=retry_count,
                 max_retries=max_retries,
                 blur_eff=blur_eff,
@@ -1479,8 +1466,8 @@ def analyze_with_dimensions(
                 ),
                 prompt_profile=prompt_profile,
             ),
-            "error": True,
-        }
+            fast=False,
+        )
 
 
 @dataclass
