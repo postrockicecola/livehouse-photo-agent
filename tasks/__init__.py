@@ -7,7 +7,7 @@ Task names remain ``tasks.<name>`` for broker/beat compatibility.
 **Current main execution entry:** ``tasks.run_job`` → ``services.job_executor.JobExecutor``
 (``tasks/run_job.py``). Ingest seeding/dispatch: ``tasks/ingest.py`` (``process_brain_ingested``).
 
-**Legacy / shims:** ``tasks/misc.py`` (deprecated ``run_image_analysis``, demos, optional workflows).
+**Optional:** ``tasks/misc.py`` (professional workflow hook, staged session pipeline).
 """
 from __future__ import annotations
 

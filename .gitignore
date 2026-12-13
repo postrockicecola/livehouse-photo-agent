@@ -89,7 +89,6 @@ outputs/
 
 # Compiled Go binaries
 /ingest_worker
-/arw_extractor
 
 # Backups (e.g. luma_brain.db.bak-YYYYMMDD-HHMMSS) — never commit; *.db alone misses .db.bak
 *.bak

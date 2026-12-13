@@ -4,7 +4,7 @@
 :class:`~services.job_executor.JobExecutor` →
 :class:`~services.processor.pipeline_stage_runner.PipelineStageRunner` → inference → artifacts.
 
-**Not** the primary integration surface: ``tasks.run_image_analysis`` (shim),
+**Not** the primary integration surface:
 ``AestheticPipeline.run`` / ``run_pipeline.py`` (compatibility CLI / Go mode A subprocess).
 """
 from __future__ import annotations

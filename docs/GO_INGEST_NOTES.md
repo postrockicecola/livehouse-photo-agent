@@ -16,7 +16,6 @@
 |---|---|
 | `cmd/ingest/` | **接入层主进程**（常驻）：发现新照片 → 落地归档 → 登记账本 → 通知 Python |
 | `cmd/preview-extractor/` | 从 ARW 抽预览 JPEG，被 ingest 以子进程方式调用，也可独立跑 |
-| `cmd/arw-extractor/` | 独立 ARW 处理工具（纯串行，无并发） |
 | `cmd/jpeg-organizer/` | 按 EXIF 日期归档 JPEG（channel worker 池） |
 
 关键点：**接入层不做任何图像分析**。它和 Python 侧只通过三样东西耦合——

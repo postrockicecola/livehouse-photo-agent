@@ -1020,7 +1020,6 @@ def seed_analyze_session_jobs(
     That is ledger/outcome semantics — not executor state. Duplicate runnable jobs are skipped by
     querying ``jobs`` for an active/retryable row per session.
 
-    Returns the same shape as tasks.create_analysis_jobs for API compatibility.
     """
     created_ids: list[int] = []
     skipped_sessions: list[int] = []

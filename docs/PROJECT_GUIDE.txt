@@ -191,7 +191,7 @@ reports/eval/      Recorded Run 报告（勿把 Simulated 当生产 SLO）
 deploy/            本地 compose / 启动辅助
 utils/             luma_brain、json_safe、http_security、stage3_dimensions
 Go 源码            cmd/ingest/ (main, scanner, executor, luma_brain*, …),
-                   cmd/preview-extractor/, cmd/arw-extractor/, cmd/jpeg-organizer/
+                   cmd/preview-extractor/, cmd/jpeg-organizer/
 
 
 ==============================================================================

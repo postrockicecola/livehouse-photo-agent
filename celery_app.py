@@ -1,7 +1,7 @@
 """Celery application bootstrap for Livehouse tasks.
 
 Primary task envelopes: ``tasks.run_job`` (execute by ``job_id``), ``tasks.process_brain_ingested``
-(ingest dispatch). Legacy shim: ``tasks.run_image_analysis`` in ``tasks.misc`` — prefer jobs + ``run_job``.
+(ingest dispatch).
 """
 from __future__ import annotations
 
