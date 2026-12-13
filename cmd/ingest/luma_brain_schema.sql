@@ -341,3 +341,13 @@ CREATE INDEX IF NOT EXISTS idx_prompt_exp_runs_variant
   ON prompt_experiment_runs(variant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_prompt_exp_runs_experiment
   ON prompt_experiment_runs(experiment_name, variant_id);
+
+-- Rolling control-plane time-series (infra metrics sampler). Mirrors
+-- utils/luma_brain._migrate_infra_metric_samples_table so Go-created DBs match.
+CREATE TABLE IF NOT EXISTS infra_metric_samples (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  payload_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_infra_metric_samples_ts ON infra_metric_samples(ts DESC);

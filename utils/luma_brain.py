@@ -279,6 +279,20 @@ _SCHEMA_INIT_LOCK = threading.Lock()
 _SCHEMA_INITIALIZED: set[str] = set()
 
 
+# Additive migrations for DBs created before a column/table existed. Anything they add must
+# also be in ``cmd/ingest/luma_brain_schema.sql`` (Go ingest creates DBs from that file alone);
+# ``tests/test_brain_schema_sync.py`` enforces it.
+_MIGRATIONS = (
+    _migrate_brain_schema,
+    _migrate_model_runs_schema,
+    _migrate_model_run_attempts_table,
+    _migrate_artifacts_schema,
+    _migrate_infra_runtime_snapshots_table,
+    _migrate_infra_metric_samples_table,
+    _migrate_photo_embeddings_table,
+)
+
+
 def _ensure_brain_schema(conn: sqlite3.Connection, abs_db_path: str) -> None:
     """Apply SQL schema + additive migrations once per process per DB file path."""
     with _SCHEMA_INIT_LOCK:
@@ -287,13 +301,8 @@ def _ensure_brain_schema(conn: sqlite3.Connection, abs_db_path: str) -> None:
         if _SCHEMA_SQL.is_file():
             conn.executescript(_SCHEMA_SQL.read_text(encoding="utf-8"))
             conn.commit()
-        _migrate_brain_schema(conn)
-        _migrate_model_runs_schema(conn)
-        _migrate_model_run_attempts_table(conn)
-        _migrate_artifacts_schema(conn)
-        _migrate_infra_runtime_snapshots_table(conn)
-        _migrate_infra_metric_samples_table(conn)
-        _migrate_photo_embeddings_table(conn)
+        for migrate in _MIGRATIONS:
+            migrate(conn)
         _SCHEMA_INITIALIZED.add(abs_db_path)
 
 
