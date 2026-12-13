@@ -11,14 +11,12 @@ from pydantic import BaseModel, Field
 
 from utils.http_security import require_ops_auth
 
-from utils.logging_context import new_trace_id
-from utils.luma_brain import brain_connect, create_analyze_path_job, create_job, get_job
+from utils.luma_brain import brain_connect
 from utils.runtime_session import write_latest_session_pointer
 from utils.studio_sessions import (
     active_session_from_archive,
     analysis_results_ready,
     find_brain_session_id,
-    find_runnable_analyze_job_id,
     job_elapsed_seconds,
     latest_job_for_previews,
     list_studio_sessions,
@@ -41,15 +39,15 @@ _RUNNING = frozenset(
 
 
 def _gallery_base_dir() -> str:
-    from api.gallery_routes import BASE_DIR
+    from services.gallery_runtime import base_dir
 
-    return BASE_DIR
+    return base_dir()
 
 
 def _clear_gallery_runtime_cache() -> None:
-    from api import gallery_routes
+    from services.gallery_runtime import clear_cache
 
-    gallery_routes.clear_gallery_runtime_cache()
+    clear_cache()
 
 
 def _archive_root(explicit: str | None = None) -> Path:
@@ -125,74 +123,46 @@ def _enqueue_studio_analyze(
     set_active: bool,
 ) -> dict[str, Any]:
     """Create ANALYZE_* job + Celery dispatch. Shared by single and bulk analyze."""
-    trace_id = new_trace_id("studio_analyze")
-    from services.analyze_dispatch import build_analyze_job_payload
+    from services.analyze_dispatch import enqueue_analyze
 
-    job_payload: dict = build_analyze_job_payload(
-        config_path=config_path,
-        source_dir=str(previews),
-        enable_checkpoint=enable_checkpoint,
-        force_full_rerun=force_full,
-    )
-
-    conn = brain_connect()
     try:
-        sid = find_brain_session_id(conn, str(previews))
-        existing_id = find_runnable_analyze_job_id(
-            conn,
+        out = enqueue_analyze(
             previews_dir=str(previews),
-            brain_session_id=sid,
+            send_task=_celery.send_task,
+            config_path=config_path,
+            enable_checkpoint=enable_checkpoint,
+            force_full_rerun=force_full,
+            trace_prefix="studio_analyze",
         )
-        if existing_id is not None:
-            existing = get_job(conn, job_id=existing_id) or {}
-            job_trace_id = str(existing.get("trace_id") or "")
-            return {
-                "ok": True,
-                "job_id": existing_id,
-                "status": "already_running",
-                "trace_id": job_trace_id,
-                "job_trace_id": job_trace_id,
-                "request_trace_id": trace_id,
-                "previews_dir": str(previews),
-                "session_key": previews.parent.name,
-                "message": "analysis already queued or running for this session",
-            }
-        if sid is not None:
-            job_id = create_job(
-                conn,
-                job_type="ANALYZE_SESSION",
-                session_id=sid,
-                trace_id=trace_id,
-                payload=job_payload,
-            )
-        else:
-            job_id = create_analyze_path_job(
-                conn,
-                source_dir=str(previews),
-                config_path=config_path,
-                enable_checkpoint=enable_checkpoint,
-                force_full_rerun=force_full,
-                trace_id=trace_id,
-            )
     except Exception:
         import logging
 
         logging.getLogger(__name__).exception("studio create_job failed previews=%s", previews)
         raise HTTPException(status_code=500, detail="create_job failed") from None
-    finally:
-        conn.close()
 
-    task = _celery.send_task("tasks.run_job", args=[job_id])
+    if out["status"] == "already_running":
+        return {
+            "ok": True,
+            "job_id": out["job_id"],
+            "status": "already_running",
+            "trace_id": out["job_trace_id"],
+            "job_trace_id": out["job_trace_id"],
+            "request_trace_id": out["request_trace_id"],
+            "previews_dir": str(previews),
+            "session_key": previews.parent.name,
+            "message": "analysis already queued or running for this session",
+        }
+
     if set_active:
         write_latest_session_pointer(previews)
         _clear_gallery_runtime_cache()
 
     return {
         "ok": True,
-        "job_id": job_id,
+        "job_id": out["job_id"],
         "status": "QUEUED",
-        "trace_id": trace_id,
-        "run_task_id": task.id,
+        "trace_id": out["trace_id"],
+        "run_task_id": out["run_task_id"],
         "task_name": "tasks.run_job",
         "previews_dir": str(previews),
         "session_key": previews.parent.name,

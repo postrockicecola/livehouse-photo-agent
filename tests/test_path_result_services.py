@@ -393,7 +393,9 @@ class ImageApiRouteTests(unittest.TestCase):
             src.write_bytes(b"source-bytes")
             cached.write_bytes(b"cached-bytes")
 
-            with patch("api.gallery_routes._runtime_base_dir", return_value=str(tmp_path)):
+            with patch("api.gallery_routes._runtime_base_dir", return_value=str(tmp_path)), patch(
+                "services.gallery_runtime.runtime_base_dir", return_value=str(tmp_path)
+            ):
                 with patch(
                     "api.gallery_routes.ImageService.build_cached_image",
                     return_value=cached,
@@ -414,7 +416,9 @@ class ImageApiRouteTests(unittest.TestCase):
             src = tmp_path / "source.jpg"
             src.write_bytes(b"source-only")
 
-            with patch("api.gallery_routes._runtime_base_dir", return_value=str(tmp_path)):
+            with patch("api.gallery_routes._runtime_base_dir", return_value=str(tmp_path)), patch(
+                "services.gallery_runtime.runtime_base_dir", return_value=str(tmp_path)
+            ):
                 with patch(
                     "api.gallery_routes.ImageService.build_cached_image",
                     return_value=None,
@@ -435,7 +439,9 @@ class ImageApiRouteTests(unittest.TestCase):
             Image.new("RGB", (10, 20), (40, 40, 40)).save(src, "JPEG")
             cached.write_bytes(b"cached-bytes")
 
-            with patch("api.gallery_routes._runtime_base_dir", return_value=str(tmp_path)):
+            with patch("api.gallery_routes._runtime_base_dir", return_value=str(tmp_path)), patch(
+                "services.gallery_runtime.runtime_base_dir", return_value=str(tmp_path)
+            ):
                 with patch(
                     "api.gallery_routes.ImageService.build_cached_image",
                     return_value=cached,
@@ -449,20 +455,20 @@ class ImageApiRouteTests(unittest.TestCase):
             self.assertEqual(build_mock.call_args.kwargs["rotate"], 0)
 
     def test_runtime_base_dir_serializes_concurrent_discovery(self):
-        from api import gallery_routes
+        from services import gallery_runtime
 
         with tempfile.TemporaryDirectory() as tmp:
-            gallery_routes._gallery_runtime_ttl_cache = None
+            gallery_runtime._gallery_runtime_ttl_cache = None
             with patch(
-                "api.gallery_routes._resolve_runtime_base_dir",
+                "services.gallery_runtime.resolve_runtime_base_dir",
                 return_value=tmp,
             ) as resolve_mock:
                 with ThreadPoolExecutor(max_workers=16) as pool:
-                    resolved = list(pool.map(lambda _: gallery_routes._runtime_base_dir(), range(32)))
+                    resolved = list(pool.map(lambda _: gallery_runtime.runtime_base_dir(), range(32)))
 
             self.assertEqual(resolved, [tmp] * 32)
             resolve_mock.assert_called_once()
-            gallery_routes._gallery_runtime_ttl_cache = None
+            gallery_runtime._gallery_runtime_ttl_cache = None
 
 
 if __name__ == "__main__":

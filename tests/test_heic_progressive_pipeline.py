@@ -84,6 +84,7 @@ def test_analyze_switches_active_directory_and_studio_can_switch_back(tmp_path, 
     from unittest.mock import Mock
 
     from api import gallery_routes, studio_routes
+    from services import gallery_runtime
     from utils import runtime_session
 
     old = tmp_path / "archive" / "old" / "Previews"
@@ -92,20 +93,22 @@ def test_analyze_switches_active_directory_and_studio_can_switch_back(tmp_path, 
         directory.mkdir(parents=True)
         (directory / "one.jpg").write_bytes(b"jpg")
     monkeypatch.delenv("LIVEHOUSE_GALLERY_PREVIEWS_DIR", raising=False)
-    monkeypatch.setattr(gallery_routes, "BASE_DIR", str(old))
-    monkeypatch.setattr(gallery_routes, "_gallery_active_dir_cache", None)
-    monkeypatch.setattr(gallery_routes, "_gallery_runtime_ttl_cache", None)
+    monkeypatch.setattr(gallery_runtime, "BASE_DIR", str(old))
+    monkeypatch.setattr(gallery_runtime, "_gallery_active_dir_cache", None)
+    monkeypatch.setattr(gallery_runtime, "_gallery_runtime_ttl_cache", None)
     # Isolate archive discovery from the developer's local DB/config.
     monkeypatch.setattr("utils.luma_brain.brain_connect", Mock(side_effect=RuntimeError))
     monkeypatch.setattr("utils.studio_ingest_config.read_ingest_config", lambda: {})
     runtime_session.write_latest_session_pointer(old)
     assert gallery_routes._runtime_base_dir() == str(old)
 
-    monkeypatch.setattr(gallery_routes, "brain_connect", Mock())
-    monkeypatch.setattr("utils.studio_sessions.find_brain_session_id", lambda *a: None)
-    monkeypatch.setattr("utils.studio_sessions.find_runnable_analyze_job_id", lambda *a, **k: None)
+    from services import analyze_dispatch
+
+    monkeypatch.setattr(analyze_dispatch, "brain_connect", Mock())
+    monkeypatch.setattr(analyze_dispatch, "find_brain_session_id", lambda *a: None)
+    monkeypatch.setattr(analyze_dispatch, "find_runnable_analyze_job_id", lambda *a, **k: None)
     create_job = Mock(return_value="job-test")
-    monkeypatch.setattr(gallery_routes, "create_analyze_path_job", create_job)
+    monkeypatch.setattr(analyze_dispatch, "create_analyze_path_job", create_job)
     monkeypatch.setattr(gallery_routes.celery_client, "send_task", Mock(return_value=Mock(id="task-test")))
     gallery_routes.enqueue_analysis(
         source_dir=str(requested), config_path="configs/livehouse.yaml", max_workers=None,

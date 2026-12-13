@@ -42,8 +42,10 @@ def test_image_path_traversal_rejected(tmp_path, monkeypatch):
 
     from gallery_server import app
     from api import gallery_routes
+    from services import gallery_runtime
 
-    monkeypatch.setattr(gallery_routes, "BASE_DIR", str(gallery))
+    monkeypatch.setattr(gallery_runtime, "BASE_DIR", str(gallery))
+    monkeypatch.setattr(gallery_runtime, "runtime_base_dir", lambda: str(gallery))
     monkeypatch.setattr(gallery_routes, "_runtime_base_dir", lambda: str(gallery))
 
     client = TestClient(app, raise_server_exceptions=False)
@@ -54,7 +56,7 @@ def test_image_path_traversal_rejected(tmp_path, monkeypatch):
 
 
 def test_previews_dir_has_images_skips_non_image_first_entry(tmp_path):
-    from api.gallery_routes import _previews_dir_has_images
+    from services.gallery_runtime import previews_dir_has_images as _previews_dir_has_images
 
     root = tmp_path / "Previews"
     sub = root / "AI_Keep_60-90"

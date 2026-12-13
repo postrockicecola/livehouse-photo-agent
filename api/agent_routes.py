@@ -85,9 +85,9 @@ def _resolve_base_dir(previews_dir: Optional[str]) -> str:
     if previews_dir and previews_dir.strip():
         return previews_dir.strip()
     try:
-        from api.gallery_routes import _runtime_base_dir
+        from services.gallery_runtime import runtime_base_dir
 
-        return _runtime_base_dir()
+        return runtime_base_dir()
     except Exception:
         import os
 

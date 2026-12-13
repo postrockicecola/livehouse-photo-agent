@@ -15,10 +15,10 @@ def prewarm_gallery_export(
     request_payload: dict[str, Any],
     base_dir: str,
 ) -> dict[str, Any]:
-    from api.gallery_routes import ExportRequest, _export_images_impl
+    from services.export_service import ExportRequest, export_images_impl
 
     req = ExportRequest.model_validate(request_payload)
-    result = _export_images_impl(req, base_dir=base_dir, prewarm_only=True)
+    result = export_images_impl(req, base_dir=base_dir, prewarm_only=True)
     if not isinstance(result, dict):
         raise RuntimeError("export prewarm returned a non-dict response")
     return result
@@ -30,7 +30,7 @@ def export_gallery_images(
     request_payload: dict[str, Any],
     base_dir: str,
 ) -> dict[str, Any]:
-    from api.gallery_routes import ExportRequest, _export_images_impl
+    from services.export_service import ExportRequest, export_images_impl
 
     req = ExportRequest.model_validate(request_payload)
 
@@ -46,7 +46,7 @@ def export_gallery_images(
         )
 
     logger.info("background gallery export start base=%s total=%s", base_dir, len(req.items or req.images))
-    result = _export_images_impl(
+    result = export_images_impl(
         req,
         base_dir=base_dir,
         progress_callback=report,

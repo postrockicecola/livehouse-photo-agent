@@ -34,7 +34,7 @@ class ExportSelectedSkill:
         self._base_dir = base_dir
 
     def run(self, args: dict[str, Any]) -> SkillResult:
-        from api.gallery_routes import ExportRequest, _export_images_impl
+        from services.export_service import ExportRequest, export_images_impl
         from utils.gallery_curation import read_gallery_curation
 
         files = [str(f).strip() for f in (args.get("files") or []) if str(f).strip()]
@@ -51,7 +51,7 @@ class ExportSelectedSkill:
         os.environ["LIVEHOUSE_GALLERY_PREVIEWS_DIR"] = str(Path(self._base_dir).expanduser().resolve())
         try:
             req = ExportRequest(images=files, use_session_vibe=use_vibe)
-            result = _export_images_impl(req)
+            result = export_images_impl(req)
             # FastAPI may return JSONResponse
             if hasattr(result, "body"):
                 import json

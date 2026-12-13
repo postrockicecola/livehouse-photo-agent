@@ -1,6 +1,6 @@
 """Persist which Previews directory is «active» for gallery API consumers.
 
-``api.gallery_routes._runtime_base_dir`` reads ``<archive_root>/runtime/latest_session.json``
+``services.gallery_runtime.runtime_base_dir`` reads ``<archive_root>/runtime/latest_session.json``
 so a long-lived ``gallery_server`` process can switch sessions without restarting.
 
 Layout assumption (same as :class:`services.path_service.PathResolver`): ``previews_dir`` is

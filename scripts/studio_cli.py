@@ -43,10 +43,11 @@ def _archive_root(explicit: str | None = None) -> Path:
         pass
 
     try:
-        from api.gallery_routes import BASE_DIR
+        from services.gallery_runtime import base_dir
 
-        if BASE_DIR and Path(BASE_DIR).is_dir():
-            source_dir = BASE_DIR
+        startup_dir = base_dir()
+        if startup_dir and Path(startup_dir).is_dir():
+            source_dir = startup_dir
     except Exception:
         pass
 
@@ -516,9 +517,9 @@ def cmd_set_active(previews_dir: str) -> dict:
     if written is None:
         raise SystemExit(json.dumps({"error": "failed to write latest_session.json"}))
     try:
-        from api import gallery_routes
+        from services.gallery_runtime import invalidate_active_dir_cache
 
-        gallery_routes._gallery_active_dir_cache = None  # noqa: SLF001
+        invalidate_active_dir_cache()
     except Exception:
         pass
     ar = previews.parent.parent

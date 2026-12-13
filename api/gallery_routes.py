@@ -4,20 +4,12 @@
 ``POST /api/tasks/analyze`` (creates ``jobs`` row + ``tasks.run_job``), ``POST /api/ingest/check_new_images``
 (SD hook → ``tasks.process_brain_ingested``).
 
-**Also registered (legacy):** ``tasks.run_image_analysis`` remains on workers for broker compatibility;
-prefer ``/api/tasks/analyze`` or ``create_analyze_path_job`` + ``send_task("tasks.run_job", ...)``.
+Prefer ``/api/tasks/analyze`` or ``create_analyze_path_job`` + ``send_task("tasks.run_job", ...)``.
 """
 from __future__ import annotations
 
-import json
 import os
-import shutil
-import subprocess
 import threading
-import time
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -25,7 +17,7 @@ from typing import Any
 from celery import Celery
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from services.gallery_film_prewarm import (
     enqueue_gallery_cinestill_prewarm,
@@ -33,38 +25,33 @@ from services.gallery_film_prewarm import (
 )
 from services.film_render_service import (
     AUTOMATED_VARIANT_ID,
-    EXPORT_DIR_GRADED_FROM_RAW,
-    EXPORT_DIR_JPEG,
-    EXPORT_DIR_RAW_COPY,
     FILM_VARIANT_IDS,
-    is_raw_path,
     path_allowed_for_film_render,
     render_film_to_cache,
-    resolve_film_catalog_paths,
-    resolve_film_sources_for_export,
 )
 from services.edit_adjustments import EditAdjustments, parse_edit_adjustments_response
 from services.image_service import ImageService
 from services.jpeg_exif_orientation import rotation_needed_for_pixels
-from services.optical_params import OpticalConsoleParams, parse_optical_console
-from services.path_service import PathResolver
+from services import gallery_runtime
+from services.gallery_runtime import configure_base_dir as configure_gallery_routes
+from services.gallery_runtime import gallery_path_roots as _gallery_path_roots
+from services.gallery_runtime import path_resolver as _path_resolver
+from services.gallery_runtime import resolve_gallery_image_path as _resolve_gallery_image_path
+from services.gallery_runtime import runtime_base_dir as _runtime_base_dir
+from services.export_service import ExportImageSpec, ExportRequest
+from services.export_service import _export_specs_list
+from services.export_service import export_images_impl as _export_images_impl
 from services.result_service import (
     gallery_results_revision,
     load_gallery_page,
     read_orientation_degrees_from_raw,
 )
 from utils.http_security import require_ops_auth
-from utils.image_formats import SUPPORTED_IMAGE_SUFFIXES
-from utils.logging_context import new_trace_id
-from utils.luma_brain import brain_connect, create_analyze_path_job, get_job
+from utils.luma_brain import brain_connect
 
 router = APIRouter()
 
-# 批量导出 JPEG 默认套用的胶片型号（预览 / alternate 等非显式胶片分支）。
-_DEFAULT_EXPORT_JPEG_FILM = "film_cinestill_800t"
-
 SERVER_BUILD = "orientation-debug-v2"
-BASE_DIR = os.getcwd()
 _CELERY_BROKER = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
 _CELERY_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
 celery_client = Celery("livehouse_api", broker=_CELERY_BROKER, backend=_CELERY_BACKEND)
@@ -76,29 +63,6 @@ _EMBEDDING_SLOTS = threading.BoundedSemaphore(
 )
 
 # ``_runtime_base_dir`` is hot; cache until session ref or results JSON mtimes change.
-_gallery_active_dir_cache: tuple[tuple[str, float, float, float], str] | None = None
-_gallery_runtime_ttl_cache: tuple[float, str] | None = None
-_gallery_runtime_cache_lock = threading.Lock()
-
-
-def configure_gallery_routes(base_dir: str) -> None:
-    global BASE_DIR
-    with _gallery_runtime_cache_lock:
-        BASE_DIR = base_dir
-        _clear_gallery_runtime_cache_unlocked()
-
-
-def _clear_gallery_runtime_cache_unlocked() -> None:
-    global _gallery_active_dir_cache, _gallery_runtime_ttl_cache
-    _gallery_active_dir_cache = None
-    _gallery_runtime_ttl_cache = None
-
-
-def clear_gallery_runtime_cache() -> None:
-    with _gallery_runtime_cache_lock:
-        _clear_gallery_runtime_cache_unlocked()
-
-
 def _activate_analysis_directory(base_dir: str) -> None:
     from utils.runtime_session import write_latest_session_pointer
 
@@ -118,41 +82,6 @@ def _embedding_capacity():
         yield
     finally:
         _EMBEDDING_SLOTS.release()
-
-
-class ExportImageSpec(BaseModel):
-    """One row for ``/api/export-images``. ``file`` is the catalog basename (RAW / preview lookup)."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    file: str
-    rotate: int = 0
-    film_variant: str | None = None
-    film_source_path_quoted: str | None = None
-    alternate_jpeg_path_quoted: str | None = None
-    # When ``film_variant == film_automated``: per-image VLM grade params.
-    automated_adjust: dict[str, float] | None = None
-    # Lab optical treatment bundled with a curated preset or manual adjustment.
-    optical: dict[str, float] | None = None
-
-    @field_validator("rotate", mode="before")
-    @classmethod
-    def _coerce_rotate(cls, v):  # noqa: ANN001
-        if v is None:
-            return 0
-        return v
-
-
-class ExportRequest(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    images: list[str] = Field(default_factory=list)
-    items: list[ExportImageSpec] | None = None
-    category: str = "unknown"
-    # When true, images without an explicit ``film_variant`` use persisted session vibe.
-    use_session_vibe: bool = False
-    # Gallery uses a Celery task so the HTTP request does not hold the whole export open.
-    background: bool = True
 
 
 class VibeResolveRequest(BaseModel):
@@ -220,215 +149,6 @@ def _curation_api_payload(data: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-def _export_processing_opts() -> dict[str, int | bool]:
-    """Batch export film options from ``processing`` + env ``LIVEHOUSE_EXPORT_FILM_FROM_RAW``."""
-    from utils.config_loader import ConfigLoader
-
-    proc = ConfigLoader.load().get("processing") or {}
-    if not isinstance(proc, dict):
-        proc = {}
-    env = os.getenv("LIVEHOUSE_EXPORT_FILM_FROM_RAW", "").strip().lower()
-    if env in ("0", "false", "no", "off"):
-        from_raw = False
-    elif env in ("1", "true", "yes", "on"):
-        from_raw = True
-    else:
-        from_raw = bool(proc.get("export_film_from_raw", True))
-    jpeg_ms = int(proc.get("export_film_jpeg_max_side", 4096) or 4096)
-    raw_ms = int(proc.get("export_film_raw_max_side", jpeg_ms) or jpeg_ms)
-    jpeg_quality = int(proc.get("export_film_jpeg_quality", 95) or 95)
-    jpeg_subsampling = int(proc.get("export_film_jpeg_subsampling", 0))
-    return {
-        "export_film_from_raw": from_raw,
-        "export_film_raw_half_size": bool(proc.get("export_film_raw_half_size", False)),
-        "export_film_jpeg_max_side": max(256, min(4096, jpeg_ms)),
-        "export_film_raw_max_side": max(256, min(4096, raw_ms)),
-        "export_film_jpeg_quality": max(80, min(100, jpeg_quality)),
-        "export_film_jpeg_subsampling": max(0, min(2, jpeg_subsampling)),
-    }
-
-
-def _export_specs_list(req: ExportRequest) -> list[ExportImageSpec]:
-    """Prefer structured ``items``; fall back to legacy ``images`` basename list."""
-    if req.items is not None and len(req.items) > 0:
-        return req.items
-    if req.images:
-        return [ExportImageSpec(file=f) for f in req.images]
-    return []
-
-
-def _copy_raw_with_apfs_clone(src: Path, dest: Path) -> str:
-    """Clone on APFS when available, falling back to a normal metadata-preserving copy."""
-    try:
-        subprocess.run(
-            ["/bin/cp", "-c", "-p", str(src), str(dest)],
-            check=True,
-            capture_output=True,
-            timeout=120,
-        )
-        return "clone"
-    except (OSError, subprocess.SubprocessError):
-        try:
-            dest.unlink(missing_ok=True)
-        except OSError:
-            pass
-        shutil.copy2(src, dest)
-        return "copy"
-
-
-@lru_cache(maxsize=8)
-def _path_resolver(base_dir: str) -> PathResolver:
-    return PathResolver(Path(base_dir))
-
-
-def _mtime(path: str) -> float:
-    try:
-        return float(os.path.getmtime(path))
-    except OSError:
-        return -1.0
-
-
-def _analysis_results_has_entries(dir_path: str) -> bool:
-    """Cheap true if ``analysis_results.json`` looks like a non-empty JSON array (first 64 KiB)."""
-    p = os.path.join(dir_path, "analysis_results.json")
-    if not os.path.isfile(p):
-        return False
-    try:
-        if os.path.getsize(p) < 4:
-            return False
-        with open(p, "r", encoding="utf-8") as f:
-            head = f.read(65536).lstrip()
-    except OSError:
-        return False
-    if not head.startswith("["):
-        return True
-    inner = head[1:].lstrip()
-    if not inner:
-        return False
-    return not inner.startswith("]")
-
-
-def _previews_dir_has_images(dir_path: str, *, limit: int = 32) -> bool:
-    """True if Previews (or classified subfolders) contain a supported image."""
-    root = Path(dir_path)
-    if not root.is_dir():
-        return False
-    checked = 0
-    try:
-        for child in root.iterdir():
-            if checked >= limit:
-                break
-            checked += 1
-            if (
-                child.is_file()
-                and child.suffix.lower() in SUPPORTED_IMAGE_SUFFIXES
-                and not child.name.startswith("._")
-            ):
-                return True
-            if child.is_dir() and child.name.startswith(("AI_", "best", "keep", "trash")):
-                try:
-                    for f in child.iterdir():
-                        if (
-                            f.is_file()
-                            and f.suffix.lower() in SUPPORTED_IMAGE_SUFFIXES
-                            and not f.name.startswith("._")
-                        ):
-                            return True
-                except OSError:
-                    continue
-    except OSError:
-        return False
-    return False
-
-
-def _resolve_runtime_base_dir() -> str:
-    """Resolve active Previews directory for JSON + ``/image``.
-
-    **Override:** set env ``LIVEHOUSE_GALLERY_PREVIEWS_DIR`` to an absolute Previews path to
-    force Lab/API to that folder (ignores ``latest_session.json`` logic below).
-
-    Otherwise: prefer ``latest_session.json`` → ``previews_dir`` when that folder has
-    previews on disk *or* analysis rows — including mid-job sessions that have not
-    written ``analysis_results.json`` yet. Only fall back to ``BASE_DIR`` when the
-    pointer session is empty/missing while ``BASE_DIR`` still has content.
-    """
-    global _gallery_active_dir_cache
-    override = (os.environ.get("LIVEHOUSE_GALLERY_PREVIEWS_DIR") or "").strip()
-    if override:
-        forced = str(Path(override).expanduser().resolve())
-        if os.path.isdir(forced):
-            return forced
-
-    base = str(Path(BASE_DIR).expanduser().resolve())
-    try:
-        from utils.runtime_session import read_newest_latest_session_pointer
-
-        hit = read_newest_latest_session_pointer(base_dir=base)
-        if hit is not None:
-            refp, ref = hit
-            cand = str(Path(ref.get("previews_dir", "")).expanduser().resolve())
-            if cand and os.path.isdir(cand):
-                cand_json = os.path.join(cand, "analysis_results.json")
-                base_json = os.path.join(base, "analysis_results.json")
-                # Include a cheap dir mtime so newly landed Previews mid-job invalidate cache.
-                try:
-                    cand_dir_mtime = float(os.path.getmtime(cand))
-                except OSError:
-                    cand_dir_mtime = -1.0
-                cache_key = (
-                    str(refp.resolve()),
-                    _mtime(str(refp)),
-                    _mtime(cand_json),
-                    _mtime(base_json),
-                    cand_dir_mtime,
-                )
-                if _gallery_active_dir_cache and _gallery_active_dir_cache[0] == cache_key:
-                    return _gallery_active_dir_cache[1]
-
-                cand_ok = _analysis_results_has_entries(cand) or _previews_dir_has_images(cand)
-                base_ok = _analysis_results_has_entries(base) or (
-                    base != cand and _previews_dir_has_images(base)
-                )
-                # Prefer the active/latest session whenever it has anything to show —
-                # do not hide a running job behind an older BASE_DIR that already has JSON.
-                if cand_ok:
-                    resolved = cand
-                elif base_ok:
-                    resolved = base
-                else:
-                    resolved = cand
-
-                _gallery_active_dir_cache = (cache_key, resolved)
-                return resolved
-    except Exception:
-        import logging
-
-        logging.getLogger(__name__).exception("gallery runtime base dir resolve failed; using BASE_DIR")
-    return base
-
-
-def _runtime_base_dir() -> str:
-    """Thread-safe hot-path cache around active-session discovery.
-
-    A Gallery page can issue dozens of image requests at once. Without this guard every
-    request scans runtime pointers and opens SQLite, exhausting Uvicorn concurrency while
-    SQLite serializes connection open/close.
-    """
-    global _gallery_runtime_ttl_cache
-    now = time.monotonic()
-    cached = _gallery_runtime_ttl_cache
-    if cached is not None and now - cached[0] < 1.0 and os.path.isdir(cached[1]):
-        return cached[1]
-    with _gallery_runtime_cache_lock:
-        now = time.monotonic()
-        cached = _gallery_runtime_ttl_cache
-        if cached is not None and now - cached[0] < 1.0 and os.path.isdir(cached[1]):
-            return cached[1]
-        resolved = _resolve_runtime_base_dir()
-        _gallery_runtime_ttl_cache = (now, resolved)
-        return resolved
-
-
 def _gallery_analysis_state(previews_dir: str) -> tuple[bool, int | None, str | None]:
     """Report executing work separately from jobs still waiting for a worker."""
     from utils.studio_sessions import (
@@ -487,88 +207,6 @@ def _gallery_analysis_state(previews_dir: str) -> tuple[bool, int | None, str | 
         if conn is not None:
             conn.close()
     return waiting_job
-
-
-def _gallery_path_roots() -> list[Path]:
-    """Allowlisted roots for ``/image`` and similar path query params."""
-    roots: list[Path] = []
-    seen: set[str] = set()
-
-    def add(p: Path) -> None:
-        try:
-            r = p.resolve(strict=False)
-        except OSError:
-            return
-        k = str(r)
-        if k not in seen:
-            seen.add(k)
-            roots.append(r)
-
-    base = Path(BASE_DIR)
-    runtime = Path(_runtime_base_dir())
-    add(base)
-    add(runtime)
-    add(base.parent)
-    add(runtime.parent)
-    try:
-        resolver = _path_resolver(str(runtime))
-        session_dir, raw_hint = resolver.session_and_raw_hint()
-        add(session_dir)
-        if raw_hint is not None:
-            add(Path(raw_hint))
-        add(session_dir / "film_results")
-        add(base.parent / "film_results")
-        add(runtime.parent / "exported_images")
-        add(base.parent / "exported_images")
-    except Exception:
-        import logging
-
-        logging.getLogger(__name__).debug("gallery path roots: PathResolver expand failed", exc_info=True)
-    return roots
-
-
-def _resolve_gallery_image_path(path_query: str) -> Path | None:
-    """Resolve ``path=`` to a real file **inside** gallery/session/RAW allowlisted roots."""
-    from utils.http_security import path_is_under_roots
-
-    raw = (path_query or "").strip()
-    if not raw:
-        return None
-    try:
-        first = Path(raw).expanduser()
-    except OSError:
-        return None
-
-    roots = _gallery_path_roots()
-    trials: list[Path] = []
-    if first.is_absolute():
-        try:
-            trials.append(first.resolve(strict=False))
-        except OSError:
-            pass
-
-    for base in roots:
-        try:
-            trials.append((base / raw).resolve(strict=False))
-            trials.append((base / raw.lstrip("./")).resolve(strict=False))
-        except OSError:
-            continue
-
-    seen: set[str] = set()
-    for cand in trials:
-        try:
-            key = str(cand)
-            if key in seen:
-                continue
-            seen.add(key)
-            if not cand.is_file():
-                continue
-            resolved = cand.resolve()
-            if path_is_under_roots(resolved, roots):
-                return resolved
-        except OSError:
-            continue
-    return None
 
 
 _lab_url = os.getenv("LIVEHOUSE_LAB_URL", "http://127.0.0.1:3000").rstrip("/")
@@ -824,10 +462,9 @@ def put_vibe_session(req: VibeSessionPutRequest):
     from utils.session_vibe import clear_session_vibe, read_session_vibe, write_session_vibe
 
     base_dir = _runtime_base_dir()
-    global _gallery_active_dir_cache
     if req.clear:
         clear_session_vibe(base_dir)
-        _gallery_active_dir_cache = None
+        gallery_runtime.invalidate_active_dir_cache()
         return {"active": False, "session_vibe": None, "previews_dir": base_dir}
 
     prior = read_session_vibe(base_dir)
@@ -841,7 +478,7 @@ def put_vibe_session(req: VibeSessionPutRequest):
     written = write_session_vibe(base_dir, payload)
     if written is None:
         raise HTTPException(status_code=500, detail="无法写入 session_vibe.json")
-    _gallery_active_dir_cache = None
+    gallery_runtime.invalidate_active_dir_cache()
     return {"active": True, "session_vibe": read_session_vibe(base_dir), "previews_dir": base_dir}
 
 
@@ -1093,350 +730,6 @@ def prewarm_export_images(req: ExportRequest, _ops: None = Depends(require_ops_a
     )
 
 
-def _export_images_impl(
-    req: ExportRequest,
-    *,
-    base_dir: str | None = None,
-    progress_callback: Callable[[int, int, str], None] | None = None,
-    prewarm_only: bool = False,
-):
-    specs = _export_specs_list(req)
-    if not specs:
-        return JSONResponse({"success": False, "error": "没有选择图片"}, status_code=400)
-    base_dir = base_dir or _runtime_base_dir()
-    resolver = _path_resolver(base_dir)
-    session_dir, raw_hint = resolver.session_and_raw_hint()
-    export_opts = _export_processing_opts()
-    from services.vibe_film_policy import effective_film_variant_for_export, session_vibe_is_matched
-    from utils.session_vibe import read_session_vibe
-
-    session_vibe = read_session_vibe(base_dir) if req.use_session_vibe else None
-    # 与 Previews 同级：…/session/exported_images/export_*（不再放在 Previews 下）
-    export_base = Path(base_dir).parent / "exported_images"
-    export_root: Path | None = None
-    jpeg_dir: Path | None = None
-    raw_out: Path | None = None
-    graded_dir: Path | None = None
-    if not prewarm_only:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        export_root = export_base / f"export_{timestamp}"
-        jpeg_dir = export_root / EXPORT_DIR_JPEG
-        raw_out = export_root / EXPORT_DIR_RAW_COPY
-        graded_dir = export_root / EXPORT_DIR_GRADED_FROM_RAW
-        jpeg_dir.mkdir(parents=True, exist_ok=True)
-        raw_out.mkdir(parents=True, exist_ok=True)
-        if export_opts["export_film_from_raw"]:
-            graded_dir.mkdir(parents=True, exist_ok=True)
-
-    # 与 Lab 浏览器缓存隔离；cache_key_extra 避免命中旧版/错误缓存条目。
-    from utils.runtime_paths import runtime_dir as previews_runtime_dir
-
-    film_export_cache = previews_runtime_dir(base_dir, create=True) / "film_export_cache"
-    _EXPORT_FILM_CACHE_TAG = "exportFilmV17"
-    _EXPORT_RAW_CACHE_TAG = "exportFilmRawDevelopV2"
-
-    def _render_film_to_jpeg(
-        src: Path,
-        dest_basename: str,
-        variant_id: str,
-        rotate_deg: int,
-        *,
-        dest_dir: Path | None,
-        max_side: int,
-        cache_tag: str,
-        adjustments: EditAdjustments | None = None,
-        optical: OpticalConsoleParams | None = None,
-        intensity: float = 1.0,
-        raw_half_size: bool = False,
-    ) -> str | None:
-        """Return error message or None on success."""
-        if not src.is_file():
-            return "源图不是有效文件"
-        if variant_id not in FILM_VARIANT_IDS and variant_id != AUTOMATED_VARIANT_ID:
-            return f"未知胶片型号 {variant_id}"
-        if not path_allowed_for_film_render(src, resolver):
-            return "胶片源路径不允许"
-        try:
-            cached = render_film_to_cache(
-                src_path=src,
-                variant_id=variant_id,
-                rotate=rotate_deg,
-                max_side=int(max_side),
-                cache_root=film_export_cache,
-                cache_key_extra=cache_tag,
-                optical=optical,
-                adjustments=adjustments,
-                intensity=float(intensity),
-                raw_half_size=raw_half_size,
-                jpeg_quality=int(export_opts["export_film_jpeg_quality"]),
-                jpeg_subsampling=int(export_opts["export_film_jpeg_subsampling"]),
-            )
-            if dest_dir is not None:
-                shutil.copy2(cached, dest_dir / dest_basename)
-        except Exception as e:
-            return str(e)
-        return None
-
-    session_intensity = 1.0
-    if session_vibe and session_vibe_is_matched(session_vibe):
-        try:
-            session_intensity = float(session_vibe.get("intensity") or 1.0)
-        except (TypeError, ValueError):
-            session_intensity = 1.0
-    session_variant = (
-        str(session_vibe.get("film_variant") or "").strip()
-        if session_vibe and session_vibe_is_matched(session_vibe)
-        else ""
-    )
-
-    success_jpeg = 0
-    success_raw = 0
-    success_graded_from_raw = 0
-    errors = []
-    export_feedback_items: list[dict[str, object]] = []
-    export_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="gallery-export")
-    for completed_index, spec in enumerate(specs, start=1):
-        image_name = spec.file
-        dest_jpeg_name = Path(PathResolver._strip_resource_fork_name(image_name)).name
-        try:
-            jpeg_done = False
-            raw_done = False
-            graded_done = False
-            is_automated = (spec.film_variant or "").strip() == AUTOMATED_VARIANT_ID
-            spec_adjustments: EditAdjustments | None = (
-                EditAdjustments(**{k: float(v) for k, v in (spec.automated_adjust or {}).items()
-                                   if k in EditAdjustments().as_dict()})
-                if is_automated
-                else None
-            )
-            spec_optical = (
-                parse_optical_console(json.dumps(spec.optical))
-                if spec.optical
-                else None
-            )
-            if is_automated:
-                variant_user = AUTOMATED_VARIANT_ID
-            else:
-                variant_user = effective_film_variant_for_export(
-                    spec_film_variant=spec.film_variant,
-                    session_vibe=session_vibe,
-                    use_session_vibe=req.use_session_vibe,
-                )
-                if spec.film_variant and not variant_user and spec.film_variant not in (
-                    FILM_VARIANT_IDS,
-                    "session_vibe",
-                ):
-                    errors.append(f"{image_name}: 未知胶片型号 {spec.film_variant}")
-                    variant_user = None
-            variant_preview = variant_user or _DEFAULT_EXPORT_JPEG_FILM
-            variant_graded = variant_user or _DEFAULT_EXPORT_JPEG_FILM
-
-            pq = (spec.film_source_path_quoted or "").strip()
-            explicit_src = _resolve_gallery_image_path(pq) if pq else None
-            catalog = resolve_film_catalog_paths(
-                resolver, image_name, explicit_source=explicit_src
-            )
-
-            attempts: list[tuple[Path, str, str]] = []
-            if variant_user and explicit_src and explicit_src.is_file() and not is_raw_path(explicit_src):
-                attempts.append((explicit_src, variant_user, "film_source"))
-            if (spec.alternate_jpeg_path_quoted or "").strip():
-                altp = _resolve_gallery_image_path(spec.alternate_jpeg_path_quoted.strip())
-                if altp and altp.is_file() and not is_raw_path(altp):
-                    attempts.append((altp, _DEFAULT_EXPORT_JPEG_FILM, "alternate"))
-            for src_p, tag in resolve_film_sources_for_export(
-                resolver, image_name, explicit_source=explicit_src
-            ):
-                vid = variant_user if tag == "film_source" and variant_user else variant_preview
-                attempts.append((src_p, vid, tag))
-
-            def _render_preview_track() -> tuple[bool, list[str]]:
-                track_errors: list[str] = []
-                seen: set[str] = set()
-                for src_p, vid, tag in attempts:
-                    key = str(src_p.resolve())
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    grade_i = (
-                        session_intensity
-                        if session_variant and vid == session_variant
-                        else 1.0
-                    )
-                    err = _render_film_to_jpeg(
-                        src_p,
-                        dest_jpeg_name,
-                        vid,
-                        spec.rotate,
-                        dest_dir=jpeg_dir,
-                        max_side=int(export_opts["export_film_jpeg_max_side"]),
-                        cache_tag=_EXPORT_FILM_CACHE_TAG,
-                        adjustments=spec_adjustments if vid == AUTOMATED_VARIANT_ID else None,
-                        optical=spec_optical,
-                        intensity=grade_i,
-                    )
-                    if err is None:
-                        return True, track_errors
-                    track_errors.append(f"{image_name} [{tag}]: {err}")
-
-                if not attempts:
-                    track_errors.append(f"{image_name}: 无可用于胶片导出的源图（无预览 / 无有效路径）")
-                elif (
-                    spec.film_variant
-                    and spec.film_variant not in FILM_VARIANT_IDS
-                    and spec.film_variant != "session_vibe"
-                ):
-                    track_errors.append(
-                        f"{image_name}: 未知胶片型号 {spec.film_variant}，且所有候选源均未成功导出"
-                    )
-                else:
-                    track_errors.append(f"{image_name}: 胶片导出失败（已尝试全部候选源）")
-                return False, track_errors
-
-            def _render_raw_track() -> tuple[bool, list[str]]:
-                raw_film_src = catalog.get("raw")
-                if not raw_film_src or not raw_film_src.is_file():
-                    stem = Path(PathResolver._strip_resource_fork_name(image_name)).stem
-                    hint = f"raw_dir={raw_hint}" if raw_hint else "无 raw_dir 提示"
-                    return False, [
-                        f"{image_name}: graded_from_raw 跳过（RAW 未找到 session={session_dir} {hint} stem={stem}）"
-                    ]
-                grade_i = (
-                    session_intensity
-                    if session_variant and variant_graded == session_variant
-                    else 1.0
-                )
-                err_g = _render_film_to_jpeg(
-                    raw_film_src,
-                    dest_jpeg_name,
-                    variant_graded,
-                    spec.rotate,
-                    dest_dir=graded_dir,
-                    max_side=int(export_opts["export_film_raw_max_side"]),
-                    cache_tag=_EXPORT_RAW_CACHE_TAG,
-                    adjustments=spec_adjustments if variant_graded == AUTOMATED_VARIANT_ID else None,
-                    optical=spec_optical,
-                    intensity=grade_i,
-                    raw_half_size=bool(export_opts["export_film_raw_half_size"]),
-                )
-                return (
-                    (True, [])
-                    if err_g is None
-                    else (False, [f"{image_name} [graded_from_raw]: {err_g}"])
-                )
-
-            preview_future = export_pool.submit(_render_preview_track)
-            raw_future = (
-                export_pool.submit(_render_raw_track)
-                if export_opts["export_film_from_raw"]
-                else None
-            )
-            jpeg_done, preview_errors = preview_future.result()
-            errors.extend(preview_errors)
-            if jpeg_done:
-                success_jpeg += 1
-            if raw_future is not None:
-                graded_done, raw_errors = raw_future.result()
-                errors.extend(raw_errors)
-                if graded_done:
-                    success_graded_from_raw += 1
-
-            raw_src = catalog.get("raw")
-            if raw_src and raw_src.is_file():
-                if not prewarm_only and raw_out is not None:
-                    _copy_raw_with_apfs_clone(raw_src, raw_out / raw_src.name)
-                    success_raw += 1
-                    raw_done = True
-            else:
-                stem = Path(PathResolver._strip_resource_fork_name(image_name)).stem
-                hint = f"raw_dir={raw_hint}" if raw_hint else "无 raw_dir 提示"
-                errors.append(
-                    f"{image_name}: RAW 未找到（session={session_dir} {hint} stem={stem}）"
-                )
-
-            if jpeg_done or raw_done or graded_done:
-                eff = variant_user
-                if not eff and req.use_session_vibe and session_vibe and session_vibe_is_matched(session_vibe):
-                    eff = str(session_vibe.get("film_variant") or "").strip() or None
-                row: dict[str, object] = {
-                    "file": image_name,
-                    "rotate": int(spec.rotate or 0),
-                    "jpeg_exported": jpeg_done,
-                    "raw_copied": raw_done,
-                    "graded_from_raw": graded_done,
-                }
-                if spec.film_variant:
-                    row["film_variant"] = str(spec.film_variant).strip()
-                if eff:
-                    row["film_variant_effective"] = eff
-                if spec.film_source_path_quoted:
-                    row["film_source_path_quoted"] = str(spec.film_source_path_quoted).strip()
-                if spec.alternate_jpeg_path_quoted:
-                    row["alternate_jpeg_path_quoted"] = str(
-                        spec.alternate_jpeg_path_quoted
-                    ).strip()
-                if is_automated and spec_adjustments is not None:
-                    row["automated_adjust"] = spec_adjustments.as_dict()
-                if spec.optical:
-                    row["optical"] = dict(spec.optical)
-                export_feedback_items.append(row)
-        except Exception as e:
-            errors.append(f"{image_name}: {e}")
-        if progress_callback is not None:
-            try:
-                progress_callback(
-                    completed_index,
-                    len(specs),
-                    image_name,
-                )
-            except Exception:
-                pass
-    export_pool.shutdown(wait=True)
-    ok = success_jpeg > 0 or success_raw > 0 or success_graded_from_raw > 0
-    if ok and export_feedback_items and not prewarm_only and export_root is not None:
-        from utils.export_feedback import append_export_feedback_event
-
-        sv_film: str | None = None
-        if req.use_session_vibe and session_vibe and session_vibe_is_matched(session_vibe):
-            sv_film = str(session_vibe.get("film_variant") or "").strip() or None
-        try:
-            append_export_feedback_event(
-                base_dir,
-                category=str(req.category or "unknown"),
-                use_session_vibe=bool(req.use_session_vibe),
-                session_vibe_film_variant=sv_film,
-                export_path=str(export_root),
-                items=export_feedback_items,
-            )
-        except Exception:
-            import logging
-
-            logging.getLogger(__name__).exception(
-                "append_export_feedback_event failed base_dir=%s", base_dir
-            )
-    resp: dict[str, object] = {
-        "success": ok,
-        "count": success_jpeg,
-        "count_jpeg": success_jpeg,
-        "count_raw": success_raw,
-        "count_graded_from_raw": success_graded_from_raw,
-        "export_film_from_raw": bool(export_opts["export_film_from_raw"]),
-        "use_session_vibe": bool(req.use_session_vibe),
-        "session_vibe": session_vibe if req.use_session_vibe else None,
-        "prewarm_only": prewarm_only,
-        "errors": errors or None,
-    }
-    if export_root is not None and jpeg_dir is not None and raw_out is not None:
-        resp["export_path"] = str(export_root)
-        resp["jpeg_folder"] = str(jpeg_dir)
-        resp["raw_folder"] = str(raw_out)
-    if export_opts["export_film_from_raw"] and graded_dir is not None:
-        resp["graded_from_raw_folder"] = str(graded_dir)
-    from utils.json_safe import json_safe
-
-    return json_safe(resp)
-
-
 @router.get("/api/tasks/queue-backlog")
 def queue_backlog():
     try:
@@ -1562,56 +855,43 @@ def enqueue_analysis(
     # analysis_results.json exists or the first remote score completes.
     _activate_analysis_directory(resolved)
 
-    from utils.studio_sessions import find_brain_session_id, find_runnable_analyze_job_id
+    from services.analyze_dispatch import enqueue_analyze
 
-    trace_id = new_trace_id("analyze_path")
-    conn = brain_connect()
     try:
-        sid = find_brain_session_id(conn, resolved)
-        existing_id = find_runnable_analyze_job_id(
-            conn,
+        out = enqueue_analyze(
             previews_dir=resolved,
-            brain_session_id=sid,
-        )
-        if existing_id is not None:
-            existing = get_job(conn, job_id=existing_id) or {}
-            job_trace_id = str(existing.get("trace_id") or "")
-            return {
-                "ok": True,
-                "job_id": existing_id,
-                "status": "already_running",
-                "trace_id": job_trace_id,
-                "job_trace_id": job_trace_id,
-                "request_trace_id": trace_id,
-                "source_dir": resolved,
-                "message": "analysis already queued or running for this session",
-            }
-        job_id = create_analyze_path_job(
-            conn,
-            source_dir=resolved,
+            send_task=celery_client.send_task,
             config_path=config_path,
             max_workers=max_workers,
             enable_checkpoint=enable_checkpoint,
             score_all_images=score_all_images,
             analysis_mode=analysis_mode,
-            trace_id=trace_id,
+            trace_prefix="analyze_path",
         )
     except Exception:
         import logging
 
-        logging.getLogger(__name__).exception("create_analyze_path_job failed")
+        logging.getLogger(__name__).exception("enqueue_analyze failed")
         raise HTTPException(status_code=500, detail="create_job failed") from None
-    finally:
-        conn.close()
 
-    task = celery_client.send_task("tasks.run_job", args=[job_id])
+    if out["status"] == "already_running":
+        return {
+            "ok": True,
+            "job_id": out["job_id"],
+            "status": "already_running",
+            "trace_id": out["job_trace_id"],
+            "job_trace_id": out["job_trace_id"],
+            "request_trace_id": out["request_trace_id"],
+            "source_dir": resolved,
+            "message": "analysis already queued or running for this session",
+        }
     return {
         "ok": True,
-        "job_id": job_id,
+        "job_id": out["job_id"],
         "status": "QUEUED",
-        "trace_id": trace_id,
-        "run_task_id": task.id,
-        "task_id": task.id,
+        "trace_id": out["trace_id"],
+        "run_task_id": out["run_task_id"],
+        "task_id": out["run_task_id"],
         "task_name": "tasks.run_job",
         "source_dir": resolved,
         "score_all_images": score_all_images,
@@ -1745,7 +1025,7 @@ def debug_version():
     active = _runtime_base_dir()
     return {
         "build": SERVER_BUILD,
-        "startup_base_dir": BASE_DIR,
+        "startup_base_dir": gallery_runtime.base_dir(),
         "active_base_dir": active,
         "results_json": os.path.join(active, "analysis_results.json"),
     }
@@ -1874,7 +1154,3 @@ def index_session_embeddings(
 
     return result
 
-
-from api.studio_routes import router as studio_router  # noqa: E402
-
-router.include_router(studio_router)

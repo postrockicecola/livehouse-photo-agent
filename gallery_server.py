@@ -19,6 +19,7 @@ from api.eval_routes import router as eval_router
 from api.gallery_routes import configure_gallery_routes
 from api.gallery_routes import router as gallery_router
 from api.infra_routes import router as infra_router
+from api.studio_routes import router as studio_router
 from infra.otel_bootstrap import (
     configure_otel_from_env,
     instrument_celery,
@@ -104,6 +105,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(gallery_router)
+app.include_router(studio_router)
 app.include_router(infra_router)
 app.include_router(agent_router)
 app.include_router(eval_router)

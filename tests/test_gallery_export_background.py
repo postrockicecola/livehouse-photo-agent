@@ -32,7 +32,7 @@ class GalleryExportBackgroundTests(unittest.TestCase):
         self.assertEqual(send.call_args.kwargs["kwargs"]["base_dir"], "/tmp/session/Previews")
 
     def test_apfs_clone_falls_back_to_copy2(self):
-        from api.gallery_routes import _copy_raw_with_apfs_clone
+        from services.export_service import _copy_raw_with_apfs_clone
 
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "source.ARW"
@@ -40,10 +40,10 @@ class GalleryExportBackgroundTests(unittest.TestCase):
             src.write_bytes(b"raw")
             with (
                 patch(
-                    "api.gallery_routes.subprocess.run",
+                    "services.export_service.subprocess.run",
                     side_effect=subprocess.CalledProcessError(1, ["/bin/cp"]),
                 ),
-                patch("api.gallery_routes.shutil.copy2") as copy2,
+                patch("services.export_service.shutil.copy2") as copy2,
             ):
                 mode = _copy_raw_with_apfs_clone(src, dest)
 
@@ -51,7 +51,8 @@ class GalleryExportBackgroundTests(unittest.TestCase):
         copy2.assert_called_once_with(src, dest)
 
     def test_prewarm_populates_both_caches_without_export_folder(self):
-        from api.gallery_routes import ExportRequest, _export_images_impl
+        from services.export_service import ExportRequest
+        from services.export_service import export_images_impl as _export_images_impl
 
         with tempfile.TemporaryDirectory() as tmp:
             session = Path(tmp) / "session"
@@ -69,7 +70,7 @@ class GalleryExportBackgroundTests(unittest.TestCase):
 
             with (
                 patch(
-                    "api.gallery_routes._export_processing_opts",
+                    "services.export_service._export_processing_opts",
                     return_value={
                         "export_film_from_raw": True,
                         "export_film_raw_half_size": False,
@@ -79,8 +80,8 @@ class GalleryExportBackgroundTests(unittest.TestCase):
                         "export_film_jpeg_subsampling": 0,
                     },
                 ),
-                patch("api.gallery_routes.path_allowed_for_film_render", return_value=True),
-                patch("api.gallery_routes.render_film_to_cache", return_value=cached) as render,
+                patch("services.export_service.path_allowed_for_film_render", return_value=True),
+                patch("services.export_service.render_film_to_cache", return_value=cached) as render,
             ):
                 result = _export_images_impl(
                     req,

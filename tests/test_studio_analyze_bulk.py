@@ -38,11 +38,15 @@ def _client(monkeypatch: pytest.MonkeyPatch, archive: Path) -> TestClient:
         job_ids["n"] += 1
         return int(job_ids["n"])
 
+    from services import analyze_dispatch
+
     monkeypatch.setattr(studio_routes, "brain_connect", MagicMock(return_value=MagicMock()))
     monkeypatch.setattr(studio_routes, "find_brain_session_id", MagicMock(return_value=None))
-    monkeypatch.setattr(studio_routes, "find_runnable_analyze_job_id", MagicMock(return_value=None))
-    monkeypatch.setattr(studio_routes, "create_analyze_path_job", fake_create_analyze_path_job)
-    monkeypatch.setattr(studio_routes, "create_job", MagicMock(side_effect=AssertionError("should use path job")))
+    monkeypatch.setattr(analyze_dispatch, "brain_connect", MagicMock(return_value=MagicMock()))
+    monkeypatch.setattr(analyze_dispatch, "find_brain_session_id", MagicMock(return_value=None))
+    monkeypatch.setattr(analyze_dispatch, "find_runnable_analyze_job_id", MagicMock(return_value=None))
+    monkeypatch.setattr(analyze_dispatch, "create_analyze_path_job", fake_create_analyze_path_job)
+    monkeypatch.setattr(analyze_dispatch, "create_job", MagicMock(side_effect=AssertionError("should use path job")))
     monkeypatch.setattr(studio_routes, "write_latest_session_pointer", MagicMock(return_value=archive / "runtime" / "x.json"))
     monkeypatch.setattr(studio_routes, "_clear_gallery_runtime_cache", MagicMock())
 
@@ -74,9 +78,10 @@ def test_analyze_bulk_skips_already_running(
     monkeypatch: pytest.MonkeyPatch, archive_with_sessions: Path
 ) -> None:
     from api import studio_routes
+    from services import analyze_dispatch
 
     client = _client(monkeypatch, archive_with_sessions)
-    monkeypatch.setattr(studio_routes, "find_runnable_analyze_job_id", MagicMock(return_value=42))
+    monkeypatch.setattr(analyze_dispatch, "find_runnable_analyze_job_id", MagicMock(return_value=42))
     res = client.post("/api/studio/analyze-bulk", json={"force_full_rerun": True})
     assert res.status_code == 200
     data = res.json()

@@ -1544,9 +1544,9 @@ def rlhf_submit_vote(body: RLHFVoteRequest, _ops: None = Depends(require_ops_aut
     if body.winner_path == body.loser_path:
         raise HTTPException(status_code=400, detail="winner_path and loser_path must differ")
     try:
-        from api.gallery_routes import _gallery_path_roots
+        from services.gallery_runtime import gallery_path_roots
 
-        roots = _gallery_path_roots()
+        roots = gallery_path_roots()
     except Exception:
         roots = []
     for label, raw in (("winner_path", body.winner_path), ("loser_path", body.loser_path)):
@@ -1578,10 +1578,10 @@ def rlhf_get_pair(session_key: str | None = Query(None)):
 
     fallback_paths: list[str] = []
     try:
-        from api.gallery_routes import _runtime_base_dir
+        from services.gallery_runtime import runtime_base_dir
 
         fallback_paths = load_catalog_image_paths(
-            os.path.join(_runtime_base_dir(), "analysis_results.json")
+            os.path.join(runtime_base_dir(), "analysis_results.json")
         )
     except Exception:  # noqa: BLE001 - catalog is best-effort; voting still works without it
         fallback_paths = []
