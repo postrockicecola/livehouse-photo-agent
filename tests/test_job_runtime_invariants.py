@@ -138,3 +138,51 @@ def test_cancel_invalidates_active_claim_generation() -> None:
             assert cancelled["worker_id"] is None
         finally:
             conn.close()
+
+
+def test_boot_release_frees_claims_left_by_previous_process_with_same_worker_name() -> None:
+    """Restarted worker reuses its stable name/id and keeps heartbeating, so requeue_stuck_jobs
+    never frees the old claim; the boot-time release must, without touching fresh claims."""
+    from utils.luma_brain import release_orphaned_claims_for_worker
+
+    with isolated_brain_db():
+        conn = brain_connect()
+        try:
+            worker_id = register_or_update_worker(
+                conn,
+                worker_name="brain@general@dev",
+                worker_type="general",
+                status="ONLINE",
+                capacity=1,
+            )
+            orphan_id = create_job(conn, job_type="TEST", max_attempts=3)
+            assert [r["id"] for r in claim_jobs(conn, worker_id=worker_id, job_type="TEST", limit=1)] == [orphan_id]
+            now = int(time.time())
+            # Old claim from the previous process; worker heartbeat is fresh (same name re-registered).
+            conn.execute("UPDATE jobs SET claimed_at=? WHERE id=?", (now - 3600, orphan_id))
+            conn.execute("UPDATE workers SET last_heartbeat=? WHERE id=?", (now, worker_id))
+            conn.commit()
+
+            assert requeue_stuck_jobs(conn, stale_after_seconds=60, worker_stale_after_seconds=60) == []
+            assert get_job(conn, job_id=orphan_id)["status"] == "CLAIMED"
+
+            boot_ts = now - 10
+            fresh_id = create_job(conn, job_type="TEST", max_attempts=3)
+            # The orphan pins the single capacity slot: nothing new can be claimed.
+            assert claim_jobs(conn, worker_id=worker_id, job_type="TEST", limit=1) == []
+
+            released = release_orphaned_claims_for_worker(conn, worker_id=worker_id, claimed_before=boot_ts)
+            assert released == [orphan_id]
+            orphan = get_job(conn, job_id=orphan_id)
+            assert orphan["status"] == "QUEUED"
+            assert orphan["worker_id"] is None
+            assert int(orphan["claim_generation"]) == 2
+
+            # Slot is free again; a claim made by the current process survives another sweep.
+            claimed = [r["id"] for r in claim_jobs(conn, worker_id=worker_id, job_type="TEST", limit=1)]
+            assert len(claimed) == 1
+            assert release_orphaned_claims_for_worker(conn, worker_id=worker_id, claimed_before=boot_ts) == []
+            assert get_job(conn, job_id=claimed[0])["status"] == "CLAIMED"
+            assert {orphan_id, fresh_id} >= set(claimed)
+        finally:
+            conn.close()

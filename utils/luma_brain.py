@@ -3076,6 +3076,137 @@ def mark_stale_workers_offline(
         raise
 
 
+def _requeue_or_dead_letter_claimed_rows(
+    conn: sqlite3.Connection,
+    rows: list[Any],
+    *,
+    now: int,
+    reason: str,
+    base_payload: dict[str, Any],
+) -> list[int]:
+    """Release abandoned claims in ``rows`` (caller holds the write transaction).
+
+    Rows with claim budget left go back to ``QUEUED``; exhausted ones become ``DEAD_LETTERED``.
+    Both bump ``claim_generation`` (fencing zombie writers) and append a job event.
+    Rows need ``id, status, worker_id, attempt, max_attempts, last_heartbeat``.
+    """
+    requeue_ids = [
+        int(r["id"])
+        for r in rows
+        if int(r["max_attempts"] or 0) <= 0
+        or int(r["attempt"] or 0) < int(r["max_attempts"] or 0)
+    ]
+    exhausted_ids = [int(r["id"]) for r in rows if int(r["id"]) not in requeue_ids]
+    if requeue_ids:
+        qm = ",".join("?" * len(requeue_ids))
+        conn.execute(
+            f"""
+            UPDATE jobs
+            SET status = 'QUEUED',
+                worker_id = NULL,
+                claimed_at = NULL,
+                started_at = NULL,
+                finished_at = NULL,
+                claim_generation = COALESCE(claim_generation, 0) + 1,
+                updated_at = ?
+            WHERE id IN ({qm})
+            """,
+            (now, *requeue_ids),
+        )
+    if exhausted_ids:
+        qm = ",".join("?" * len(exhausted_ids))
+        conn.execute(
+            f"""
+            UPDATE jobs
+            SET status = 'DEAD_LETTERED',
+                worker_id = NULL,
+                claimed_at = NULL,
+                finished_at = ?,
+                claim_generation = COALESCE(claim_generation, 0) + 1,
+                updated_at = ?
+            WHERE id IN ({qm})
+            """,
+            (now, now, *exhausted_ids),
+        )
+    for row in rows:
+        payload: dict[str, Any] = dict(base_payload)
+        if row["worker_id"] is not None:
+            payload["worker_id"] = int(row["worker_id"])
+        if row["last_heartbeat"] is not None:
+            payload["worker_last_heartbeat"] = int(row["last_heartbeat"])
+        exhausted = int(row["id"]) in exhausted_ids
+        payload["attempt"] = int(row["attempt"] or 0)
+        payload["max_attempts"] = int(row["max_attempts"] or 0)
+        append_job_event(
+            conn,
+            job_id=int(row["id"]),
+            from_status=str(row["status"]),
+            to_status="DEAD_LETTERED" if exhausted else "QUEUED",
+            message=(
+                f"{reason}; dead-lettered because claim budget is exhausted"
+                if exhausted
+                else reason
+            ),
+            payload=payload,
+        )
+    return requeue_ids
+
+
+def release_orphaned_claims_for_worker(
+    conn: sqlite3.Connection,
+    *,
+    worker_id: int,
+    claimed_before: int,
+    reason: str = "orphaned claim released on worker boot",
+    limit: int = 100,
+) -> list[int]:
+    """Release active claims a **previous process** left under the same ``worker_id``.
+
+    Worker rows are keyed by a stable name (e.g. ``brain@general@dev``), so a restarted worker
+    re-registers as the same id and keeps heartbeating. :func:`requeue_stuck_jobs` then never
+    treats the old claims as stale and they pin capacity forever. Call this once at worker boot,
+    with ``claimed_before`` = process start time, before this process claims anything.
+
+    Returns ids moved back to ``QUEUED`` (exhausted claims are dead-lettered).
+    """
+    if limit <= 0:
+        return []
+    now = int(time.time())
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        active_qm = _status_placeholders(_ACTIVE_JOB_STATUSES)
+        rows = conn.execute(
+            f"""
+            SELECT j.id, j.status, j.worker_id, j.attempt, j.max_attempts,
+                   w.last_heartbeat
+            FROM jobs j
+            LEFT JOIN workers w ON w.id = j.worker_id
+            WHERE j.status IN ({active_qm})
+              AND j.worker_id = ?
+              AND j.claimed_at IS NOT NULL
+              AND j.claimed_at < ?
+            ORDER BY j.claimed_at ASC, j.id ASC
+            LIMIT ?
+            """,
+            (*_ACTIVE_JOB_STATUSES, int(worker_id), int(claimed_before), limit),
+        ).fetchall()
+        if not rows:
+            conn.commit()
+            return []
+        requeue_ids = _requeue_or_dead_letter_claimed_rows(
+            conn,
+            rows,
+            now=now,
+            reason=reason,
+            base_payload={"released_on_worker_boot": True, "claimed_before": int(claimed_before)},
+        )
+        conn.commit()
+        return requeue_ids
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def requeue_stuck_jobs(
     conn: sqlite3.Connection,
     *,
@@ -3142,68 +3273,16 @@ def requeue_stuck_jobs(
         if not rows:
             conn.commit()
             return []
-        requeue_ids = [
-            int(r["id"])
-            for r in rows
-            if int(r["max_attempts"] or 0) <= 0
-            or int(r["attempt"] or 0) < int(r["max_attempts"] or 0)
-        ]
-        exhausted_ids = [int(r["id"]) for r in rows if int(r["id"]) not in requeue_ids]
-        if requeue_ids:
-            qm = ",".join("?" * len(requeue_ids))
-            conn.execute(
-                f"""
-                UPDATE jobs
-                SET status = 'QUEUED',
-                    worker_id = NULL,
-                    claimed_at = NULL,
-                    started_at = NULL,
-                    finished_at = NULL,
-                    claim_generation = COALESCE(claim_generation, 0) + 1,
-                    updated_at = ?
-                WHERE id IN ({qm})
-                """,
-                (now, *requeue_ids),
-            )
-        if exhausted_ids:
-            qm = ",".join("?" * len(exhausted_ids))
-            conn.execute(
-                f"""
-                UPDATE jobs
-                SET status = 'DEAD_LETTERED',
-                    worker_id = NULL,
-                    claimed_at = NULL,
-                    finished_at = ?,
-                    claim_generation = COALESCE(claim_generation, 0) + 1,
-                    updated_at = ?
-                WHERE id IN ({qm})
-                """,
-                (now, now, *exhausted_ids),
-            )
-        for row in rows:
-            payload: dict[str, Any] = {
+        requeue_ids = _requeue_or_dead_letter_claimed_rows(
+            conn,
+            rows,
+            now=now,
+            reason=reason,
+            base_payload={
                 "stale_after_seconds": stale_after_seconds,
                 "worker_stale_after_seconds": worker_timeout,
-            }
-            if row["worker_id"] is not None:
-                payload["worker_id"] = int(row["worker_id"])
-            if row["last_heartbeat"] is not None:
-                payload["worker_last_heartbeat"] = int(row["last_heartbeat"])
-            exhausted = int(row["id"]) in exhausted_ids
-            payload["attempt"] = int(row["attempt"] or 0)
-            payload["max_attempts"] = int(row["max_attempts"] or 0)
-            append_job_event(
-                conn,
-                job_id=int(row["id"]),
-                from_status=str(row["status"]),
-                to_status="DEAD_LETTERED" if exhausted else "QUEUED",
-                message=(
-                    f"{reason}; dead-lettered because claim budget is exhausted"
-                    if exhausted
-                    else reason
-                ),
-                payload=payload,
-            )
+            },
+        )
         conn.commit()
         return requeue_ids
     except Exception:

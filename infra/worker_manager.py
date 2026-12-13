@@ -24,10 +24,11 @@ from __future__ import annotations
 import os
 import socket
 import threading
+import time
 from contextlib import contextmanager
 from typing import Any, Generator
 
-from celery.signals import worker_process_init, worker_process_shutdown
+from celery.signals import worker_process_init, worker_process_shutdown, worker_ready
 from celery.utils.log import get_task_logger
 
 from infra.worker_capacity import resolve_advertised_worker_capacity, resolve_celery_concurrency
@@ -40,6 +41,10 @@ _IDLE_HEARTBEAT_STOP = threading.Event()
 _IDLE_HEARTBEAT_THREAD: threading.Thread | None = None
 
 _DEFAULT_IDLE_HEARTBEAT_INTERVAL_S = 45.0
+
+# Captured when the worker main process imports this module (before the pool forks), so any
+# active claim older than this under our worker id belongs to a previous process.
+_PROCESS_BOOT_TS = int(time.time())
 
 
 def executor_class_from_env() -> str:
@@ -305,6 +310,37 @@ def register_brain_worker_on_process_start(sender: Any | None = None, **_kwargs:
         _start_idle_heartbeat_thread(worker_sender=sender)
     except Exception:
         logger.exception("idle heartbeat thread start failed")
+
+
+@worker_ready.connect
+def release_orphaned_claims_on_worker_boot(sender: Any | None = None, **_kwargs: Any) -> None:
+    """Main process, once per boot: free claims a previous process left under our stable name.
+
+    Not done in ``worker_process_init``: pool children are replaced while siblings run jobs,
+    so a per-child sweep could requeue live work.
+    """
+    try:
+        from utils.luma_brain import brain_connect, release_orphaned_claims_for_worker
+    except Exception:
+        logger.exception("orphaned claim release import failed")
+        return
+    conn = brain_connect()
+    try:
+        wm = WorkerManager.for_celery_task(conn, worker_sender=sender)
+        wid = wm.get_worker_id()
+        released = release_orphaned_claims_for_worker(
+            conn, worker_id=wid, claimed_before=_PROCESS_BOOT_TS
+        )
+        if released:
+            logger.warning(
+                "released %d orphaned claim(s) from previous worker process: %s",
+                len(released),
+                released,
+            )
+    except Exception:
+        logger.exception("orphaned claim release failed")
+    finally:
+        conn.close()
 
 
 @worker_process_shutdown.connect
