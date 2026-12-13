@@ -17,7 +17,8 @@ export async function GET(req: NextRequest) {
   try {
     const data = await runStudioCli<Record<string, unknown>>("featured-frames", [previewsDir]);
     return NextResponse.json(data);
-  } catch {
-    return NextResponse.json(loadFixture("studio-featured-frames"));
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return NextResponse.json({ detail: `Studio backend failed: ${msg}` }, { status: 502 });
   }
 }

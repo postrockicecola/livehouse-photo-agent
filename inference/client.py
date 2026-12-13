@@ -202,6 +202,10 @@ class InferenceClient:
     def inference_queue_observability(self) -> dict[str, Any]:
         return self._queue.observability_snapshot()
 
+    def shutdown(self) -> None:
+        """Stop queue worker + metrics threads (call when the owning job is done)."""
+        self._queue.shutdown()
+
     def predict(
         self,
         image_path: str,

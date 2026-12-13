@@ -311,8 +311,10 @@ class PipelineStageRunner:
         session_id: int | None = None,
         score_all_images: bool = False,
         analysis_mode: str = "livehouse",
+        pipeline_mode: str | None = None,
     ) -> None:
         self.config_path = config_path
+        self.pipeline_mode = pipeline_mode
         self.source_dir = Path(source_dir)
         self.trace_id = trace_id
         self.job_id = job_id
@@ -336,7 +338,9 @@ class PipelineStageRunner:
     def _ensure_layout(self) -> None:
         if self._config is not None:
             return
-        cfg, _, folders, logs = bootstrap_pipeline_layout(self.config_path, str(self.source_dir))
+        cfg, _, folders, logs = bootstrap_pipeline_layout(
+            self.config_path, str(self.source_dir), pipeline_mode=self.pipeline_mode
+        )
         if self.score_all_images:
             cfg.setdefault("processing", {})["score_all_images"] = True
         cfg.setdefault("processing", {})["analysis_mode"] = self.analysis_mode
@@ -455,6 +459,12 @@ class PipelineStageRunner:
             == expected_model
         }
 
+    def close(self) -> None:
+        """Shut down the lazily built VLM pipeline (and its inference queue threads)."""
+        pipe, self._pipe = self._pipe, None
+        if pipe is not None:
+            pipe.close()
+
     def _lazy_pipeline_for_vlm(self) -> AestheticPipeline:
         if self._pipe is None:
             self._pipe = AestheticPipeline(
@@ -464,6 +474,7 @@ class PipelineStageRunner:
                 job_id=self.job_id,
                 session_id=self.session_id,
                 worker_id=self.worker_id,
+                pipeline_mode=self.pipeline_mode,
             )
             if self.score_all_images:
                 self._pipe.config.setdefault("processing", {})["score_all_images"] = True

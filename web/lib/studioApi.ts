@@ -1,6 +1,8 @@
 import { getApiBase } from "@/lib/apiBase";
 
 const API_BASE = getApiBase();
+// Next-only routes (landing/stats, studio/infra-overview, studio/featured-frames) have no FastAPI
+// counterpart and must stay same-origin even when NEXT_PUBLIC_API_BASE is set.
 
 /** Photography funnel counts for session-card hover (remaining after each gate). */
 export type StudioSessionFunnel = {
@@ -138,13 +140,13 @@ export type StudioInfraOverview = {
 };
 
 export async function fetchStudioLifetimeStats(): Promise<StudioLifetimeStats> {
-  const res = await fetch(`${API_BASE}/api/landing/stats`, { cache: "no-store" });
+  const res = await fetch(`/api/landing/stats`, { cache: "no-store" });
   if (!res.ok) throw new Error(`studio stats ${res.status}`);
   return res.json();
 }
 
 export async function fetchStudioInfraOverview(): Promise<StudioInfraOverview> {
-  const res = await fetch(`${API_BASE}/api/studio/infra-overview`, { cache: "no-store" });
+  const res = await fetch(`/api/studio/infra-overview`, { cache: "no-store" });
   if (!res.ok) throw new Error(`studio infra overview ${res.status}`);
   return res.json();
 }
@@ -175,7 +177,7 @@ export async function fetchStudioFeaturedFrames(
   previewsDir: string,
 ): Promise<StudioFeaturedFramesResponse> {
   const q = new URLSearchParams({ previews_dir: previewsDir });
-  const res = await fetch(`${API_BASE}/api/studio/featured-frames?${q}`, { cache: "no-store" });
+  const res = await fetch(`/api/studio/featured-frames?${q}`, { cache: "no-store" });
   if (!res.ok) throw new Error(`studio featured frames ${res.status}`);
   return res.json();
 }

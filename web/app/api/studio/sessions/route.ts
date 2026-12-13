@@ -14,7 +14,8 @@ export async function GET(req: Request) {
     const limit = Number.isFinite(raw) ? Math.min(500, Math.max(1, Math.floor(raw))) : 500;
     const data = await runStudioCli<Record<string, unknown>>("sessions", ["--limit", String(limit)]);
     return NextResponse.json(data);
-  } catch {
-    return NextResponse.json(loadFixture("studio-sessions"));
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return NextResponse.json({ detail: `Studio backend failed: ${msg}` }, { status: 502 });
   }
 }

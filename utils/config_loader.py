@@ -1,4 +1,5 @@
 """Configuration loader for livehouse.yaml"""
+import copy
 import yaml
 import os
 from pathlib import Path
@@ -151,7 +152,7 @@ class ConfigLoader:
             file_config = {}
         
         # Deep merge with defaults
-        merged = cls._deep_merge(cls.DEFAULTS, file_config)
+        merged = cls._deep_merge(copy.deepcopy(cls.DEFAULTS), file_config)
 
         ollama_host = os.environ.get("OLLAMA_HOST", "").strip()
         if ollama_host and isinstance(merged.get("model"), dict):

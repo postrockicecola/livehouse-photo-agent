@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import os
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -252,7 +252,7 @@ class JobExecutor:
                 score_all_images=bool(payload.get("score_all_images", False)),
                 analysis_mode=str(payload.get("analysis_mode") or "livehouse"),
             )
-            with long_task_heartbeat(wm, status="ONLINE"):
+            with long_task_heartbeat(wm, status="ONLINE"), closing(runner):
                 if force_full_rerun:
                     runner.reset_for_full_rerun()
                 runner.run_prepare_input()
@@ -455,37 +455,38 @@ class JobExecutor:
             inference_wall = 0
             artifact_paths: dict[str, Any] | None = None
 
-            if stage_name == "PREPARE_INPUT":
-                stage_result = runner.run_prepare_input()
-            elif stage_name == "STAGE1_FILTER":
-                enable_ckpt = bool(payload.get("enable_checkpoint", True))
-                stage_result = runner.run_stage1_filter(
-                    max_workers=max_workers, enable_checkpoint=enable_ckpt
-                )
-                inference_wall = int(stage_result.get("inference_wall_ms") or 0)
-            elif stage_name == "STAGE2_FAST_SCORE":
-                stage_result = runner.run_stage2_fast_score(max_workers=max_workers)
-                inference_wall = int(stage_result.get("inference_wall_ms") or 0)
-            elif stage_name == "STAGE3_VLM":
-                enable_ckpt = bool(payload.get("enable_checkpoint", True))
-                stage_result = runner.run_stage3_vlm(
-                    max_workers=max_workers, conn=conn, enable_checkpoint=enable_ckpt
-                )
-                inference_wall = int(stage_result.get("inference_wall_ms") or 0)
-            elif stage_name == "WRITE_ARTIFACT":
-                with _artifact_publish_lock(source_dir):
+            with closing(runner):
+                if stage_name == "PREPARE_INPUT":
+                    stage_result = runner.run_prepare_input()
+                elif stage_name == "STAGE1_FILTER":
+                    enable_ckpt = bool(payload.get("enable_checkpoint", True))
+                    stage_result = runner.run_stage1_filter(
+                        max_workers=max_workers, enable_checkpoint=enable_ckpt
+                    )
+                    inference_wall = int(stage_result.get("inference_wall_ms") or 0)
+                elif stage_name == "STAGE2_FAST_SCORE":
+                    stage_result = runner.run_stage2_fast_score(max_workers=max_workers)
+                    inference_wall = int(stage_result.get("inference_wall_ms") or 0)
+                elif stage_name == "STAGE3_VLM":
+                    enable_ckpt = bool(payload.get("enable_checkpoint", True))
+                    stage_result = runner.run_stage3_vlm(
+                        max_workers=max_workers, conn=conn, enable_checkpoint=enable_ckpt
+                    )
+                    inference_wall = int(stage_result.get("inference_wall_ms") or 0)
+                elif stage_name == "WRITE_ARTIFACT":
+                    with _artifact_publish_lock(source_dir):
+                        lifecycle.assert_active_claim(job_id, claimed)
+                        stage_result = runner.run_write_artifact()
+                        lifecycle.assert_active_claim(job_id, claimed)
+                    inference_wall = int(float(stage_result.get("writing_wall_seconds") or 0.0) * 1000.0)
+                    ap = stage_result.get("artifact_paths") or {}
+                    artifact_paths = ap if isinstance(ap, dict) else None
+                elif stage_name == "FINALIZE":
                     lifecycle.assert_active_claim(job_id, claimed)
-                    stage_result = runner.run_write_artifact()
-                    lifecycle.assert_active_claim(job_id, claimed)
-                inference_wall = int(float(stage_result.get("writing_wall_seconds") or 0.0) * 1000.0)
-                ap = stage_result.get("artifact_paths") or {}
-                artifact_paths = ap if isinstance(ap, dict) else None
-            elif stage_name == "FINALIZE":
-                lifecycle.assert_active_claim(job_id, claimed)
-                finalize_session_if_needed(conn, int(session_id) if session_id is not None else None)
-                stage_result = {"session_id": session_id}
-            else:
-                raise ValueError(f"PIPELINE_STAGE job {job_id}: unsupported stage_name {stage_name!r}")
+                    finalize_session_if_needed(conn, int(session_id) if session_id is not None else None)
+                    stage_result = {"session_id": session_id}
+                else:
+                    raise ValueError(f"PIPELINE_STAGE job {job_id}: unsupported stage_name {stage_name!r}")
 
             t3 = time.perf_counter()
             lifecycle.update_status(

@@ -135,7 +135,9 @@ def resolve_stage3_gating_params(
     return thresh_f, ratio_f, meta
 
 
-def bootstrap_pipeline_layout(config_path: str, source_dir: str) -> Tuple[Dict[str, Any], Path, Dict[str, Path], Dict[str, Path]]:
+def bootstrap_pipeline_layout(
+    config_path: str, source_dir: str, pipeline_mode: str | None = None
+) -> Tuple[Dict[str, Any], Path, Dict[str, Path], Dict[str, Path]]:
     """
     Load YAML config, set ``source_dir``, create best/keep/trash and log parent dirs.
     Shared by monolithic pipeline and stage jobs.
@@ -149,6 +151,8 @@ def bootstrap_pipeline_layout(config_path: str, source_dir: str) -> Tuple[Dict[s
         folder.mkdir(parents=True, exist_ok=True)
     for log_path in log_paths.values():
         log_path.parent.mkdir(parents=True, exist_ok=True)
+    if pipeline_mode is not None and str(pipeline_mode).strip():
+        config.setdefault("processing", {})["pipeline_mode"] = str(pipeline_mode).strip()
     apply_delivery_mode_overrides(config)
     return config, src, folders, log_paths
 

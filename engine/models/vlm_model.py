@@ -108,6 +108,9 @@ class LivehouseVLM:
     def _infer(self):  # noqa: ANN201 — compat with legacy ``self._infer`` queue handle
         return self._client._queue
 
+    def shutdown(self) -> None:
+        self._client.shutdown()
+
     def predict(
         self,
         image_path: str,

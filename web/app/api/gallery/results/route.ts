@@ -22,14 +22,9 @@ export async function GET(req: NextRequest) {
   }
   try {
     return await proxyGalleryApi(req, "api/gallery/results");
-  } catch {
-    const fixture = loadFixture<GalleryShowcaseFixture>("gallery-showcase-results");
-    return NextResponse.json(
-      paginateGalleryShowcase(fixture, {
-        offset: Number(req.nextUrl.searchParams.get("offset") || 0),
-        limit: Number(req.nextUrl.searchParams.get("limit") || 120),
-        sort: req.nextUrl.searchParams.get("sort") || "overall",
-      }),
-    );
+  } catch (e: unknown) {
+    // Never substitute demo photos for a real session: surface the backend failure.
+    const msg = e instanceof Error ? e.message : String(e);
+    return NextResponse.json({ detail: `Gallery backend unreachable: ${msg}` }, { status: 502 });
   }
 }

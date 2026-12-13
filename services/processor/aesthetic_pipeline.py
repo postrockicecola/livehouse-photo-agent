@@ -48,6 +48,7 @@ class AestheticPipeline:
         score_all_images: bool = False,
     ):
         self._config_path = config_path if config_path is not None else "configs/livehouse.yaml"
+        self._pipeline_mode = pipeline_mode
         self.config = ConfigLoader.load(self._config_path)
 
         if source_dir:
@@ -132,6 +133,12 @@ class AestheticPipeline:
 
         logger.info("Pipeline initialized | Source: %s", self.source_dir)
 
+    def close(self) -> None:
+        """Release the inference queue threads owned by this pipeline."""
+        shutdown = getattr(getattr(self, "vlm", None), "shutdown", None)
+        if callable(shutdown):
+            shutdown()
+
     def _build_inference_client(self, model_config: Dict[str, Any], max_conc: int) -> Any:
         """
         Build inference entrypoint.
@@ -183,6 +190,7 @@ class AestheticPipeline:
             worker_id=int(self.worker_id) if self.worker_id is not None else 0,
             session_id=self.session_id,
             score_all_images=bool((self.config.get("processing") or {}).get("score_all_images", False)),
+            pipeline_mode=getattr(self, "_pipeline_mode", None),
         )
         runner.run_prepare_input()
         r1 = runner.run_stage1_filter(max_workers=max_workers, enable_checkpoint=enable_checkpoint)
