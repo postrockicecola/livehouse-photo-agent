@@ -66,11 +66,11 @@ const GALLERY_SORT_TASTE_PREF_KEY = "livehouse.gallerySortPersonalized";
 const GALLERY_SORT_DIVERSE_PREF_KEY = "livehouse.gallerySortDiverse";
 
 function readGalleryBurstDedupePref(): boolean {
-  if (typeof window === "undefined") return true;
+  if (typeof window === "undefined") return false;
   try {
-    return localStorage.getItem(GALLERY_BURST_DEDUPE_PREF_KEY) !== "0";
+    return localStorage.getItem(GALLERY_BURST_DEDUPE_PREF_KEY) === "1";
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -349,7 +349,7 @@ export default function HomePage() {
           0,
           1,
           undefined,
-          false,
+          galleryBurstDedupe,
           gallerySort,
         );
         if (cancelled || !data) return;
@@ -402,7 +402,7 @@ export default function HomePage() {
       cancelled = true;
       clearTimeout(timerId);
     };
-  }, [API_BASE, analysisRunning, gallerySort]);
+  }, [API_BASE, analysisRunning, galleryBurstDedupe, gallerySort]);
 
   useEffect(() => {
     if (!paginated || !hasMore) return;
