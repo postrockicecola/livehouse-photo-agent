@@ -27,8 +27,7 @@ What this is NOT
 Batch E hooks (scaffolding, not full platform)
 ==============================================================================
 
-1. LIVEHOUSE_BRAIN_BACKEND=sqlite|postgres
-   postgres → NotImplementedError (honest stub). sqlite → current path.
+1. (removed) LIVEHOUSE_BRAIN_BACKEND / Postgres stub — the brain is SQLite-only.
 
 2. artifacts.content_digest
    SHA-256 of local primary / analysis_results files when present.

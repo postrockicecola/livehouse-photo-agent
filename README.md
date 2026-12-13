@@ -454,7 +454,7 @@ The answer was not a chatbot. It was a small, honest system:
 - Metrics and a fixed eval set keep quality claims accountable
 - Scope stays **single-node**, personal-archive, research/project scale — not a multi-tenant cloud platform
 
-Hooks toward broader platform shape (`LIVEHOUSE_BRAIN_BACKEND`, content digests, scope quotas, optional OTEL) are scaffolding only. See [`docs/PLATFORM_SCOPE.txt`](docs/PLATFORM_SCOPE.txt).
+Hooks toward broader platform shape (content digests, scope quotas, optional OTEL) are scaffolding only. See [`docs/PLATFORM_SCOPE.txt`](docs/PLATFORM_SCOPE.txt).
 
 ---
 

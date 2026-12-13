@@ -216,7 +216,6 @@ A8. 配置与关键环境变量
   LIVEHOUSE_ALLOW_INSECURE_LOCAL=1   # 仅本地 demo
   LIVEHOUSE_CORS_ORIGINS
   LIVEHOUSE_AGENT_RUNTIME=imperative # legacy only；默认 LangGraph（缺包硬失败）
-  LIVEHOUSE_BRAIN_BACKEND=sqlite|postgres  # postgres 目前为诚实 stub
   LIVEHOUSE_OTEL=1
   LIVEHOUSE_SCOPE_VLM_QUOTA_PER_HOUR
 
@@ -305,7 +304,6 @@ A12. 平台边界与 Batch E（hooks ≠ cutover）
   多写集群数据库 / 集群级公平配额。
 
 Batch E 已落地脚手架（见 docs/PLATFORM_SCOPE.txt）：
-  · LIVEHOUSE_BRAIN_BACKEND=postgres → NotImplementedError（防假 Postgres）
   · artifacts.content_digest（本地 SHA-256，为对象存储 CAS 准备）
   · 可选 per-scope VLM 小时配额
   · 可选 OTEL bootstrap

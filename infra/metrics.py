@@ -995,17 +995,6 @@ def collect_infra_metrics(
         otel_status = last_otel_bootstrap_status()
     except Exception as exc:
         otel_status = {"configured": False, "error": str(exc)[:200]}
-    try:
-        from utils.brain_backend import get_brain_backend, normalize_brain_backend_name
-        import os as _os
-
-        brain_backend = {
-            "selected": normalize_brain_backend_name(_os.environ.get("LIVEHOUSE_BRAIN_BACKEND")),
-            "dialect": get_brain_backend().dialect(),
-            "authority": "env_LIVEHOUSE_BRAIN_BACKEND",
-        }
-    except Exception as exc:
-        brain_backend = {"selected": "sqlite", "error": str(exc)[:200]}
     if _PROM_AVAILABLE:
         if not filtered:
             for s, c in jobs_by_status.items():
@@ -1073,7 +1062,6 @@ def collect_infra_metrics(
         "inference_queue": inference_queue,
         "scope_vlm_quota": scope_quota,
         "otel": otel_status,
-        "brain_backend": brain_backend,
         "metrics_authority": _metrics_authority_documentation(),
         "inference_from_database": inference_db,
         "runtime_snapshots": rt_snap,
