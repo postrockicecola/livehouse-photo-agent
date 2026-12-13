@@ -47,7 +47,6 @@ import {
   sessionVibeMatched,
   type SessionVibeState,
 } from "@/lib/sessionVibe";
-import { formatApiErrorDetail } from "@/lib/formatApiError";
 import { writeGalleryFocusContext } from "@/components/agent/agentChat";
 import { GALLERY_MASONRY_MAX_CLASS } from "@/lib/galleryLayout";
 import {
@@ -58,6 +57,9 @@ import {
   type GallerySort,
 } from "@/lib/galleryLoad";
 import { isShowcaseClient } from "@/lib/showcase";
+import { postAnalyzeTask } from "@/lib/galleryApi";
+import { useDecodeQueue } from "@/lib/useDecodeQueue";
+import { useExportTask } from "@/lib/useExportTask";
 
 const API_BASE = getApiBase();
 const SHOWCASE = isShowcaseClient();
@@ -84,22 +86,6 @@ type QueueBacklogLite = {
   totals?: { active?: number; reserved?: number; scheduled?: number };
   redis_error?: string | null;
   celery_unavailable?: boolean;
-};
-
-type ExportResult = {
-  success?: boolean;
-  error?: string;
-  errors?: string[];
-  detail?: string;
-  task_id?: string;
-  background?: boolean;
-  export_path?: string;
-  count_jpeg?: number;
-  count?: number;
-  count_raw?: number;
-  count_graded_from_raw?: number;
-  graded_from_raw_folder?: string;
-  export_film_from_raw?: boolean;
 };
 
 function buildImageUrl(item: GalleryItem) {
@@ -206,9 +192,6 @@ export default function HomePage() {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const prefetchedRef = useRef<{ offset: number; payload: unknown } | null>(null);
   const lastLoadTsRef = useRef(0);
-  const decodeQueueRef = useRef<string[]>([]);
-  const decodingSetRef = useRef<Set<string>>(new Set());
-  const decodePumpingRef = useRef(false);
   const curationHydratedRef = useRef(false);
   const curationSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingVibePreviewRef = useRef(false);
@@ -230,40 +213,8 @@ export default function HomePage() {
 
   const paginated = loadSource === "results_api";
 
-  const enqueueDecode = useCallback((urls: string[]) => {
-    for (const u of urls) {
-      if (!u) continue;
-      if (decodingSetRef.current.has(u)) continue;
-      decodingSetRef.current.add(u);
-      decodeQueueRef.current.push(u);
-    }
-    if (decodePumpingRef.current) return;
-    decodePumpingRef.current = true;
-    const maxParallel = 3;
-    let active = 0;
-    const runNext = () => {
-      while (active < maxParallel && decodeQueueRef.current.length > 0) {
-        const url = decodeQueueRef.current.shift()!;
-        active += 1;
-        const img = new window.Image();
-        img.decoding = "async";
-        img.src = url;
-        const done = () => {
-          active -= 1;
-          if (decodeQueueRef.current.length === 0 && active === 0) {
-            decodePumpingRef.current = false;
-            return;
-          }
-          runNext();
-        };
-        void img.decode().then(done).catch(done);
-      }
-      if (decodeQueueRef.current.length === 0 && active === 0) {
-        decodePumpingRef.current = false;
-      }
-    };
-    runNext();
-  }, []);
+  const enqueueDecode = useDecodeQueue();
+  const runExportTask = useExportTask(setActionMsg);
 
   useEffect(() => {
     let dead = false;
@@ -1091,77 +1042,7 @@ export default function HomePage() {
       return;
     }
     try {
-      const res = await fetch(`${API_BASE}/api/export-images`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-      });
-      const rawText = await res.text();
-      let data: ExportResult;
-      try {
-        data = rawText ? JSON.parse(rawText) : {};
-      } catch {
-        const snippet = rawText.replace(/\s+/g, " ").trim().slice(0, 200);
-        const looksHtml = /^\s*</.test(rawText) || snippet.includes("<!DOCTYPE");
-        throw new Error(
-          looksHtml
-            ? `导出请求失败（HTTP ${res.status}）：Next 代理或 gallery_server 异常。请确认 gallery_server 在 8080 运行；大批量导出可设置 web/.env.local 中 NEXT_PUBLIC_API_BASE=http://127.0.0.1:8080 直连 API。${snippet ? ` 响应片段：${snippet}` : ""}`
-            : `服务器返回非 JSON（HTTP ${res.status}）。${snippet || "请确认 gallery_server 已启动且 GALLERY_API_ORIGIN 指向 8080。"}`,
-        );
-      }
-      if (!res.ok) {
-        const msg = formatApiErrorDetail(data, { httpStatus: res.status, rawBody: rawText });
-        const hint =
-          res.status === 422
-            ? "（422 多为请求 JSON 字段与后端模型不一致，可打开浏览器开发者工具 → Network 查看响应体。）"
-            : "";
-        throw new Error(`[HTTP ${res.status}] ${msg}${hint}`);
-      }
-      if (!data?.success) {
-        const errList = Array.isArray(data.errors) ? data.errors.filter(Boolean).slice(0, 5).join("；") : "";
-        throw new Error(
-          [data.error ?? "导出失败（未写入任何 JPEG/RAW）", errList].filter(Boolean).join(" — "),
-        );
-      }
-      if (data.background && data.task_id) {
-        const taskId = data.task_id;
-        setActionMsg(`后台导出已开始：0 / ${itemsPayload.length}`);
-        for (;;) {
-          await new Promise((resolve) => globalThis.setTimeout(resolve, 1200));
-          const statusRes = await fetch(`${API_BASE}/api/tasks/${encodeURIComponent(taskId)}`, {
-            cache: "no-store",
-          });
-          if (!statusRes.ok) {
-            throw new Error(`无法读取导出进度（HTTP ${statusRes.status}）`);
-          }
-          const status = (await statusRes.json()) as {
-            state?: string;
-            progress?: { done?: number; total?: number; file?: string; percent?: number };
-            result?: ExportResult;
-            error?: string;
-          };
-          if (status.state === "PROGRESS") {
-            const done = Number(status.progress?.done ?? 0);
-            const total = Number(status.progress?.total ?? itemsPayload.length);
-            const file = status.progress?.file ? ` · ${status.progress.file}` : "";
-            setActionMsg(`后台导出中：${done} / ${total}${file}`);
-            continue;
-          }
-          if (status.state === "SUCCESS") {
-            data = status.result ?? {};
-            break;
-          }
-          if (status.state === "FAILURE" || status.state === "REVOKED") {
-            throw new Error(status.error || `后台任务 ${status.state}`);
-          }
-        }
-      }
-      if (!data?.success) {
-        const errList = Array.isArray(data.errors) ? data.errors.filter(Boolean).slice(0, 5).join("；") : "";
-        throw new Error(
-          [data.error ?? "后台导出失败（未写入任何 JPEG/RAW）", errList].filter(Boolean).join(" — "),
-        );
-      }
+      const data = await runExportTask(body, itemsPayload.length);
       const j = data.count_jpeg ?? data.count ?? 0;
       const r = data.count_raw ?? 0;
       const g = data.count_graded_from_raw ?? 0;
@@ -1192,7 +1073,7 @@ export default function HomePage() {
         score_all_images: "true",
         analysis_mode: analysisMode,
       })}`;
-      const res = await fetch(`${API_BASE}/api/tasks/analyze${qs}`, { method: "POST" });
+      const res = await postAnalyzeTask(qs);
       const data = await res.json();
       if (!res.ok) throw new Error(data?.detail ?? "任务提交失败");
       const id = data.job_id ?? data.run_task_id ?? data.task_id;
