@@ -2,7 +2,7 @@
 Stage-aware pipeline implementation — **recommended main path** for domain work.
 
 Invoked by :class:`~services.job_executor.JobExecutor` after ``tasks.run_job`` claims a job
-(``ANALYZE_SESSION`` / ``ANALYZE_PATH`` monolith, or per-row ``PIPELINE_STAGE``).
+(``ANALYZE_SESSION`` / ``ANALYZE_PATH`` jobs).
 
 Flow: OpenCV gates → fast score → VLM (:mod:`inference` or ``LivehouseVLM``) →
 ``WRITE_ARTIFACT`` / ``analysis_results.json``; lifecycle side effects stay in ``JobLifecycle``.
@@ -21,13 +21,12 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
 from threading import Lock
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from utils.logging_context import make_log_extra
 from utils.pipeline_tracing import (
     PipelineTraceSession,
     build_trace_session,
-    emit_stage3_partial_trace,
     flush_image_trace,
     make_image_trace_id,
     merge_inference_trace_attrs,
@@ -189,112 +188,6 @@ def _resolve_max_workers(max_workers: int | None, cfg_workers: int | None) -> in
     if preferred is None or preferred <= 0:
         return cpu_workers
     return preferred
-
-
-def _record_model_run_for_stage3(
-    conn: Any,
-    *,
-    job_id: int,
-    provider: str,
-    model_name: str,
-    result: Dict[str, Any],
-) -> None:
-    """One ``model_runs`` row per image for STAGE3_VLM when DB connection is available."""
-    from utils.luma_brain import (
-        create_model_run_and_mark_started,
-        mark_model_run_failed,
-        mark_model_run_succeeded,
-        replace_model_run_attempts,
-    )
-    from inference.ledger import compute_outcome_attribution
-
-    meta = result.get("stage3_meta") or {}
-    lat = meta.get("latency_ms")
-    try:
-        lat_i = int(float(lat))
-    except (TypeError, ValueError):
-        lat_i = 0
-
-    rid = create_model_run_and_mark_started(
-        conn,
-        job_id=job_id,
-        provider=provider or "unknown",
-        model_name=model_name,
-        primary_provider=provider,
-        primary_model=model_name,
-        prompt_length=None,
-        queue_wait_ms=0,
-    )
-    if result.get("error"):
-        err_type = str((meta.get("outcome") or "vlm_error"))[:120]
-        att = [
-            {
-                "role": "primary",
-                "provider_id": provider or "unknown",
-                "model_name": model_name,
-                "latency_ms": lat_i,
-                "ok": False,
-                "error_type": err_type,
-                "error_message": (result.get("reason") or "")[:500],
-            }
-        ]
-        replace_model_run_attempts(conn, model_run_id=rid, attempts=att)
-        outcome = compute_outcome_attribution(
-            ledger={"attempts": att},
-            payload_status="FAILED",
-        )
-        mark_model_run_failed(
-            conn,
-            run_id=rid,
-            latency_ms=lat_i,
-            error_type=err_type,
-            error_message=(result.get("reason") or "")[:500],
-            end_to_end_latency_ms=lat_i,
-            provider_latency_ms=lat_i,
-            outcome_attribution=outcome,
-        )
-        return
-
-    att_ok = [
-        {
-            "role": "primary",
-            "provider_id": provider or "unknown",
-            "model_name": model_name,
-            "latency_ms": lat_i,
-            "ok": True,
-        }
-    ]
-    replace_model_run_attempts(conn, model_run_id=rid, attempts=att_ok)
-    outcome = compute_outcome_attribution(
-        ledger={"attempts": att_ok},
-        payload_status="SUCCESS",
-    )
-    degraded_mi = bool(
-        result.get("inference_degraded")
-        or meta.get("outcome") == "degraded_inference"
-    )
-    def _coerce_tok(v: object) -> int | None:
-        if v is None:
-            return None
-        try:
-            n = int(v)  # type: ignore[arg-type]
-            return n if n >= 0 else None
-        except (TypeError, ValueError):
-            return None
-
-    mark_model_run_succeeded(
-        conn,
-        run_id=rid,
-        latency_ms=lat_i,
-        end_to_end_latency_ms=lat_i,
-        provider_latency_ms=lat_i,
-        model_name=model_name,
-        final_model=model_name,
-        outcome_attribution=outcome,
-        degraded=1 if degraded_mi else 0,
-        prompt_tokens=_coerce_tok(meta.get("prompt_tokens")),
-        completion_tokens=_coerce_tok(meta.get("completion_tokens")),
-    )
 
 
 class PipelineStageRunner:
@@ -1387,8 +1280,6 @@ class PipelineStageRunner:
                 model_provider=str(pipe.model_provider),
                 model_name=str(pipe.model_name),
                 pipeline_trace_session=self._pipeline_trace_session(),
-                # InferenceQueue is the single writer for model_runs.
-                record_model_run=None,
             )
             run_stage3_fast_first(
                 pipe.vlm,
@@ -1425,7 +1316,7 @@ class PipelineStageRunner:
                 budget_sched.mark_skipped_candidates(len(deferred_budget_tail))
                 deferred.extend(deferred_budget_tail)
             inference_ms_budget = int((time.perf_counter() - t_inf0) * 1000)
-            budget_sched.log_summary(lg=logger, processed_override=processed)
+            budget_sched.log_summary(lg=logger, processed=processed)
             inference_ms = inference_ms_budget
         else:
             pool_workers = min(mw, max(1, n_work)) if n_work else 1

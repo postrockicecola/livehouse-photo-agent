@@ -31,7 +31,7 @@ from services.agent.context_governance import (
     truncate_tool_observation,
     working_memory_prompt_block,
 )
-from services.agent.final_answer import FinalAnswer, build_final_answer
+from services.agent.final_answer import build_final_answer
 from services.agent.groundedness import (
     build_grounding_event,
     format_ref_index_block,
@@ -543,12 +543,6 @@ class ConversationalAgent:
                 # Still scan for injection (observability) without the heavy fence.
                 self._guardrails.scan_input(obs, source=f"tool:{name}")
         self.memory.add_tool_result(name, obs, max_chars=self._max_tool_result_chars)
-
-    def _record_tool_result(self, name: str, result, *, args: Optional[dict[str, Any]] = None) -> None:
-        """Commit ``assistant(tool-call) → tool(result)``. Prefer decision-then-dispatch at call sites."""
-        if args is not None:
-            self._record_tool_decision(name, dict(args or {}))
-        self._record_tool_observation(name, result)
 
     def _on_plan(self, specialist: Optional[str], rule_id: Optional[str]) -> None:
         self._turn_specialist = str(specialist or "general")

@@ -182,62 +182,6 @@ class VLLMProvider(InferenceProvider):
                 return InferenceResponse(status="error", error=str(e), model=model_name)
         return InferenceResponse(status="error", error="unreachable", model=model_name)
 
-    def generate_structured(
-        self,
-        request: "InferenceRequest",
-        *,
-        model_name: str,
-        response_model: type,
-    ) -> Any:
-        """Structured output via ``instructor`` + Pydantic — guaranteed schema conformance.
-
-        Requires ``openai`` and ``instructor`` packages.  Falls back to ``generate()`` +
-        manual Pydantic validation when instructor is unavailable.
-
-        Example::
-
-            from inference.schemas import Stage3FullResponse
-            result: Stage3FullResponse = provider.generate_structured(
-                request, model_name=model_name, response_model=Stage3FullResponse
-            )
-            parsed = result.to_parsed_dict()
-        """
-        try:
-            import instructor  # type: ignore[import-not-found]
-            from openai import OpenAI  # type: ignore[import-not-found]
-        except ImportError as exc:
-            raise RuntimeError(
-                "generate_structured requires 'openai' and 'instructor'; "
-                "run: pip install openai instructor"
-            ) from exc
-
-        base_url = self.url.removesuffix("/chat/completions")
-        oai_client = OpenAI(base_url=base_url, api_key=self.api_key or "NONE")
-        client = instructor.from_openai(oai_client, mode=instructor.Mode.JSON)
-
-        img_base64 = ImageProcessor.get_optimized_base64(
-            request.image_path, max_size=self._max_size(request)
-        )
-        num_predict = int(request.metadata.get("num_predict", self.num_predict))
-        return client.chat.completions.create(
-            model=model_name,
-            response_model=response_model,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{img_base64}"},
-                        },
-                        {"type": "text", "text": request.prompt},
-                    ],
-                }
-            ],
-            max_tokens=num_predict,
-            temperature=self.temperature,
-        )
-
     @staticmethod
     def _parse_success(result: Mapping[str, Any], model_name: str) -> InferenceResponse:
         choices = result.get("choices") or []

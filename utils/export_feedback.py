@@ -161,22 +161,3 @@ def append_export_feedback_event(
     events.append(event)
     written = write_export_feedback(previews_dir, events=events)
     return event if written else None
-
-
-def exported_files_aggregate(previews_dir: str | Path) -> dict[str, int]:
-    """Per catalog ``file`` basename: how many export events included it (for taste weighting)."""
-    doc = read_export_feedback(previews_dir)
-    if not doc:
-        return {}
-    counts: dict[str, int] = {}
-    for ev in doc.get("events") or []:
-        if not isinstance(ev, dict):
-            continue
-        for it in ev.get("items") or []:
-            if not isinstance(it, dict):
-                continue
-            fn = str(it.get("file") or "").strip()
-            if not fn:
-                continue
-            counts[fn] = counts.get(fn, 0) + 1
-    return counts

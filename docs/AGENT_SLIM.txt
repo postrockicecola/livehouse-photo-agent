@@ -58,8 +58,6 @@ Runtime
   services/agent/guardrails.py
   services/agent/store.py              prefs / memory (session-scoped anon owner)
   services/agent/context_governance.py
-  services/agent/prompt_cache.py
-  services/agent/openai_adapter.py
   services/agent/intent_router.py      deterministic Gallery ask routing
   services/agent/review_signals.py
   services/agent/gallery_search_defaults.py  ← data/agent/search_recipes.json
@@ -78,7 +76,6 @@ Skills (product tools)
   services/agent/skills/gallery_curation_job.py  submit/poll/cancel
   services/agent/skills/artifacts.py
   services/agent/skills/memory.py
-  services/agent/skills/database.py
   services/agent/skills/base.py
   services/agent/skills/__init__.py
   data/agent/query_synonyms.jsonl

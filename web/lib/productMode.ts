@@ -33,15 +33,6 @@ export function saveProductMode(mode: ProductMode, remember: boolean): void {
   }
 }
 
-export function clearProductModePref(): void {
-  try {
-    localStorage.removeItem(STORAGE_KEY);
-    localStorage.removeItem(REMEMBER_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
 export function productModeHref(_mode: ProductMode): string {
   return "/studio";
 }

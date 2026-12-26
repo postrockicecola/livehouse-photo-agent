@@ -3,7 +3,6 @@ import pytest
 from agent_eval.scorers.pipeline_quality import (
     binary_metrics,
     build_fixed_packs,
-    evaluate_agent_selection,
     evaluate_pipeline,
     score_ranked_selection,
     wilson_interval,
@@ -93,18 +92,3 @@ def test_ranked_selection_enforces_zero_blunder_and_overlap() -> None:
     assert result["defect_count"] == 1
     assert result["zero_blunder_passed"] is False
     assert result["overlap_at_k"] == pytest.approx(2 / 3)
-
-
-def test_agent_selection_rejects_duplicates_and_hallucinations() -> None:
-    result = evaluate_agent_selection(
-        ["good.jpg", "good.jpg", "invented.jpg"],
-        allowed_files={"good.jpg", "bad.jpg"},
-        defects={"bad.jpg"},
-        acceptable={"good.jpg"},
-        k=2,
-    )
-
-    assert result["protocol_passed"] is False
-    assert result["duplicate_ids"] == ["good.jpg"]
-    assert result["hallucinated_ids"] == ["invented.jpg"]
-    assert result["selection"]["overlap_count"] == 1

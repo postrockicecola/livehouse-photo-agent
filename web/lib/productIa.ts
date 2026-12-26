@@ -6,7 +6,6 @@
  * Gallery chat Agent (LangGraph decide→act→answer) sits on that path.
  */
 
-export const MARKETING_HOME = "/";
 export const STUDIO_HOME = "/studio";
 
 /** Shared one-liner — keep README / landing aligned. */

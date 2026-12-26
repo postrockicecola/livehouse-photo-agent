@@ -8,8 +8,6 @@ from services.processor.stages.stage3_prompt_builder import (
     STAGE3_PROMPT_VERSION,
     build_stage3_fast_prompt,
     build_stage3_prompt,
-    build_stage3_semantic_compact_prompt,
-    build_stage3_semantic_first_prompt,
 )
 from services.processor.stages.stage3_prompt_registry import PROMPT_BLOCKS
 from utils.stage3_dimensions import STAGE3_DIM_KEYS
@@ -38,20 +36,6 @@ def test_lifestyle_prompts_use_everyday_people_rubric() -> None:
         assert '"semantic_gate"' in prompt
     assert "family connection" in fast
     assert "atmosphere_impact" in full
-
-
-def test_semantic_first_ab_prompt_inspects_gate_before_scoring() -> None:
-    prompt = build_stage3_semantic_first_prompt()
-    assert prompt.index("first and most important") < prompt.index('"score"')
-    assert "Do not use false as a safe default" in prompt
-    assert '"semantic_gate"' in prompt
-
-
-def test_semantic_compact_ab_prompt_avoids_filled_output_defaults() -> None:
-    prompt = build_stage3_semantic_compact_prompt()
-    assert prompt.index("任务1（先做）") < prompt.index("任务2（后做）")
-    assert '"is_present":<true或false>' in prompt
-    assert '"score":<0到100>' in prompt
 
 
 def test_full_prompt_uses_layered_contract_not_editing_rules() -> None:

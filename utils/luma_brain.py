@@ -568,27 +568,6 @@ def list_infra_metric_samples(
     return out
 
 
-def claim_ingested_for_analysis(conn: sqlite3.Connection) -> list[tuple[int, str]]:
-    """
-    Legacy name / read-only helper: sessions that have at least one photo in ``INGESTED``.
-
-    **Not** an execution claim: workers claim ``jobs`` rows only. Use this for diagnostics or
-    archive UX that lists “files landed, analysis outcome not recorded yet”.
-    """
-    rows = conn.execute(
-        "SELECT DISTINCT session_id FROM photos WHERE status = 'INGESTED' AND session_id IS NOT NULL"
-    ).fetchall()
-    sids = [int(r[0]) for r in rows if r[0] is not None]
-    if not sids:
-        return []
-    qm = ",".join("?" * len(sids))
-    cur = conn.execute(
-        f"SELECT id, previews_dir FROM sessions WHERE id IN ({qm}) ORDER BY id ASC",
-        sids,
-    )
-    return [(int(r[0]), str(r[1])) for r in cur.fetchall()]
-
-
 def finalize_analyzed(conn: sqlite3.Connection, session_ids: list[int]) -> None:
     """
     Outcome ledger: mark photos ``ANALYZED`` after a successful analysis job.
@@ -603,25 +582,6 @@ def finalize_analyzed(conn: sqlite3.Connection, session_ids: list[int]) -> None:
     conn.execute(
         f"UPDATE photos SET status = 'ANALYZED', updated_at = ? "
         f"WHERE session_id IN ({qm}) AND status IN ('INGESTED', 'ANALYZING')",
-        (now, *session_ids),
-    )
-    conn.commit()
-
-
-def release_analyzing_sessions(conn: sqlite3.Connection, session_ids: list[int]) -> None:
-    """
-    Legacy: rollback ``ANALYZING`` → ``INGESTED`` for stale photo rows.
-
-    Execution retries are driven by ``jobs.status`` (e.g. ``FAILED_RETRYABLE``); this only cleans
-    pre-job-centric ``photos`` states if anything still wrote ``ANALYZING``.
-    """
-    if not session_ids:
-        return
-    now = int(time.time())
-    qm = ",".join("?" * len(session_ids))
-    conn.execute(
-        f"UPDATE photos SET status = 'INGESTED', updated_at = ? "
-        f"WHERE session_id IN ({qm}) AND status = 'ANALYZING'",
         (now, *session_ids),
     )
     conn.commit()
@@ -762,12 +722,6 @@ DOCUMENTED_MAINTENANCE_EDGES = frozenset(
         ("CANCELLED", "QUEUED"),
     }
 )
-
-
-def job_status_is_terminal(status: str | None) -> bool:
-    """True for rows that no longer execute unless an operator uses ``manual_retry_job`` (where allowed)."""
-    s = str(status or "").strip()
-    return s in JOB_STATUSES_TERMINAL
 
 
 def job_transition_is_documented_ssot(from_status: str | None, to_status: str | None) -> bool:
@@ -1995,76 +1949,6 @@ def list_jobs_for_stage_group(
     return [dict(x) for x in rows]
 
 
-def create_linear_staged_session_jobs(
-    conn: sqlite3.Connection,
-    *,
-    session_id: int,
-    trace_id: str | None = None,
-    config_path: str = "configs/livehouse.yaml",
-    priority: int = 0,
-    namespace: str | None = None,
-    project_key: str | None = None,
-) -> dict[str, Any]:
-    """
-    Create a **linear** chain of ``PIPELINE_STAGE`` jobs for a session: each stage
-    ``depends_on`` the previous. First stage's ``root_job_id`` is set to its own id.
-
-    Does **not** replace ``seed_analyze_session_jobs`` (monolithic ``ANALYZE_SESSION``). Opt-in
-    for stage-aware execution experiments.
-    """
-    from services.pipeline_stages import CANONICAL_PIPELINE_STAGES, STAGE_JOB_TYPE
-
-    row = conn.execute(
-        "SELECT id, previews_dir FROM sessions WHERE id = ?",
-        (int(session_id),),
-    ).fetchone()
-    if row is None:
-        raise ValueError(f"session not found: {session_id}")
-    previews_dir = str(row["previews_dir"] or "").strip()
-    if not previews_dir:
-        raise ValueError(f"session {session_id} has empty previews_dir")
-    stage_ids: list[int] = []
-    prev_id: int | None = None
-    root_id: int | None = None
-    for order, st_name in enumerate(CANONICAL_PIPELINE_STAGES):
-        base_payload = {
-            "config_path": config_path,
-            "execution_mode": "staged_pipeline",
-            "source_dir": previews_dir,
-            "stage_name": st_name,
-            "stage_order": order,
-        }
-        jid = create_job(
-            conn,
-            job_type=STAGE_JOB_TYPE,
-            session_id=int(session_id),
-            trace_id=trace_id,
-            priority=priority,
-            payload=base_payload,
-            root_job_id=root_id,
-            parent_job_id=prev_id,
-            stage_name=st_name,
-            stage_order=order,
-            depends_on_job_id=prev_id,
-            is_stage=1,
-            namespace=namespace,
-            project_key=project_key,
-        )
-        if root_id is None:
-            root_id = jid
-            conn.execute("UPDATE jobs SET root_job_id = ? WHERE id = ?", (root_id, jid))
-            conn.commit()
-        stage_ids.append(jid)
-        prev_id = jid
-    return {
-        "ok": True,
-        "root_job_id": root_id,
-        "session_id": int(session_id),
-        "stage_job_ids": stage_ids,
-        "stage_count": len(stage_ids),
-    }
-
-
 def claim_jobs(
     conn: sqlite3.Connection,
     *,
@@ -2463,60 +2347,6 @@ def inference_request_payload_hash(
     return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()
 
 
-def create_model_run(
-    conn: sqlite3.Connection,
-    *,
-    job_id: int,
-    provider: str,
-    model_name: str | None = None,
-    request_payload_hash: str | None = None,
-    primary_provider: str | None = None,
-    fallback_provider: str | None = None,
-    primary_model: str | None = None,
-    prompt_length: int | None = None,
-) -> int:
-    """
-    Insert a ``QUEUED`` model run row; returns ``model_runs.id``.
-
-    ``provider`` / ``model_name`` mirror the requested route (compat); ``primary_*`` are the
-    explicit router snapshot for analytics.
-    """
-    now = int(time.time())
-    pp = (primary_provider or provider or "").strip() or None
-    fb = (fallback_provider or "").strip() or None
-    pm = (primary_model or model_name or "").strip() or None
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        hit = conn.execute("SELECT 1 FROM jobs WHERE id = ?", (int(job_id),)).fetchone()
-        if hit is None:
-            raise ValueError(
-                f"Cannot create model_run: jobs.id={int(job_id)} does not exist "
-                "(foreign key target missing; wrong id, wrong LUMA_BRAIN_DB, or uncommitted job row)"
-            )
-        cur = conn.execute(
-            """
-            INSERT INTO model_runs (
-                job_id, provider, model_name, primary_provider, fallback_provider, primary_model,
-                request_payload_hash, status, degraded, fallback_used, prompt_length, created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'QUEUED', 0, 0, ?, ?)
-            """,
-            (job_id, provider, model_name, pp, fb, pm, request_payload_hash, prompt_length, now),
-        )
-        rid = int(cur.lastrowid)
-        conn.commit()
-        _log = logging.getLogger(__name__)
-        _log.debug(
-            "luma_brain tx committed create_model_run run_id=%s job_id=%s",
-            rid,
-            int(job_id),
-        )
-        return rid
-    except Exception:
-        conn.rollback()
-        raise
-
-
 def create_model_run_and_mark_started(
     conn: sqlite3.Connection,
     *,
@@ -2592,36 +2422,6 @@ def create_model_run_and_mark_started(
             "luma_brain tx rollback create_model_run_and_mark_started job_id=%s",
             int(job_id),
         )
-        raise
-
-
-def mark_model_run_started(
-    conn: sqlite3.Connection,
-    *,
-    run_id: int,
-    queue_wait_ms: int | None = None,
-) -> None:
-    """Transition to ``STARTED`` and optionally set ``queue_wait_ms`` (time from enqueue to worker start)."""
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        if queue_wait_ms is not None:
-            conn.execute(
-                """
-                UPDATE model_runs
-                SET status = 'STARTED',
-                    queue_wait_ms = ?
-                WHERE id = ?
-                """,
-                (max(0, int(queue_wait_ms)), run_id),
-            )
-        else:
-            conn.execute(
-                "UPDATE model_runs SET status = 'STARTED' WHERE id = ?",
-                (run_id,),
-            )
-        conn.commit()
-    except Exception:
-        conn.rollback()
         raise
 
 
@@ -3413,48 +3213,3 @@ def manual_retry_job(
     except Exception:
         conn.rollback()
         raise
-
-
-def enqueue_job(
-    conn: sqlite3.Connection,
-    *,
-    job_type: str,
-    session_id: int | None = None,
-    photo_id: int | None = None,
-    priority: int = 0,
-    max_attempts: int = 3,
-    provider: str | None = None,
-    model_name: str | None = None,
-    trace_id: str | None = None,
-    payload: dict[str, Any] | None = None,
-    namespace: str | None = None,
-    project_key: str | None = None,
-) -> int:
-    """Backward-compatible alias for create_job()."""
-    return create_job(
-        conn,
-        job_type=job_type,
-        session_id=session_id,
-        photo_id=photo_id,
-        priority=priority,
-        max_attempts=max_attempts,
-        provider=provider,
-        model_name=model_name,
-        trace_id=trace_id,
-        payload=payload,
-        namespace=namespace,
-        project_key=project_key,
-    )
-
-
-def claim_job(
-    conn: sqlite3.Connection,
-    *,
-    worker_id: int | None = None,
-    job_type: str | None = None,
-) -> dict[str, Any] | None:
-    """Backward-compatible alias that claims exactly one job."""
-    if worker_id is None:
-        raise ValueError("worker_id is required for claim_job")
-    claimed = claim_jobs(conn, worker_id=worker_id, job_type=job_type, limit=1)
-    return claimed[0] if claimed else None

@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from typing import Any, Iterator, Mapping, Optional
 
 import requests
@@ -194,22 +193,6 @@ def build_chat_fn(
         tools=use_tools,
     )
     return wrap_chat_fn(raw)
-
-
-def build_chat_fn_from_config(
-    config_path: str = "configs/livehouse.yaml",
-    *,
-    model_name: Optional[str] = None,
-    tools: Optional[list[dict[str, Any]]] = None,
-    native_tools: Optional[bool] = None,
-) -> ChatFn:
-    """Convenience: load the model section from a config file and build a ChatFn."""
-    from utils.config_loader import ConfigLoader
-
-    model_config = ConfigLoader.get_model_config(ConfigLoader.load(config_path))
-    return build_chat_fn(
-        model_config, model_name=model_name, tools=tools, native_tools=native_tools
-    )
 
 
 def _ollama_stream_chat_fn(

@@ -35,7 +35,6 @@ class Stage3Scheduler:
     estimated_inference_seconds: float = 45.0
     _started_at: float = field(default_factory=lambda: time.monotonic(), repr=False)
 
-    processed_count: int = 0
     early_stop_reason: EarlyStopReason = "none"
     deferred_count: int = 0
 
@@ -67,9 +66,6 @@ class Stage3Scheduler:
         """Monotonic wall time since the scheduler started (for totals / logging)."""
         return time.monotonic() - self._started_at
 
-    def mark_processed(self, n: int = 1) -> None:
-        self.processed_count += max(0, int(n))
-
     def mark_skipped_candidates(self, n: int = 1) -> None:
         self.deferred_count += max(0, int(n))
 
@@ -80,16 +76,15 @@ class Stage3Scheduler:
         self,
         *,
         lg: logging.Logger | None = None,
-        processed_override: int | None = None,
+        processed: int,
     ) -> None:
         """Emit standard budget summary: totals, elapsed, early-stop reason."""
         log = lg or logger
-        n = processed_override if processed_override is not None else self.processed_count
         used = self.elapsed_seconds()
         log.info(
             "stage3_budget summary processed=%s time_used_sec=%.2f remaining_sec=%.2f "
             "budget_sec=%.2f estimate_per_image_sec=%.2f early_stop=%s deferred_candidates=%s",
-            n,
+            processed,
             used,
             self.remaining_time(),
             self.time_budget_seconds,

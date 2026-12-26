@@ -76,8 +76,3 @@ def build_final_answer(
         actions=_actions_from_tool_calls(tool_calls),
         ok=True,
     )
-
-
-def prose_from_final(answer: FinalAnswer) -> str:
-    """User-visible text — currently the summary (UI may also render files/actions)."""
-    return str(answer.summary or "").strip()

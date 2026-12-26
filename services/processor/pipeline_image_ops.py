@@ -330,10 +330,6 @@ def assess_stage1_opencv(
     return passes_quality, str(reason), float(tech_score), dict(debug_info or {})
 
 
-def fast_aesthetic_score(file_path: str) -> float:
-    return float(ImageProcessor.fast_aesthetic_assessment(file_path))
-
-
 def passes_stage2_thresholds(
     config: Dict[str, Any],
     tech_score: float,

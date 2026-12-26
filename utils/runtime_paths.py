@@ -15,22 +15,6 @@ def runtime_dir(parent: str | Path, *, create: bool = False) -> Path:
     return d
 
 
-def legacy_runtime_dir(parent: str | Path) -> Path:
-    return Path(parent).expanduser().resolve() / LEGACY_RUNTIME_DIR_NAME
-
-
-def resolve_runtime_dir(parent: str | Path) -> Path:
-    """Existing runtime folder for reads: prefer ``runtime/``, else legacy ``.runtime/``."""
-    p = Path(parent).expanduser().resolve()
-    new = p / RUNTIME_DIR_NAME
-    leg = p / LEGACY_RUNTIME_DIR_NAME
-    if new.is_dir():
-        return new
-    if leg.is_dir():
-        return leg
-    return new
-
-
 def resolve_runtime_file(parent: str | Path, filename: str) -> Path | None:
     """Return path if *filename* exists under ``runtime/`` or legacy ``.runtime/``."""
     for sub in (RUNTIME_DIR_NAME, LEGACY_RUNTIME_DIR_NAME):

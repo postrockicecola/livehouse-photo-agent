@@ -1195,20 +1195,6 @@ def latest_job_for_previews(
         ).fetchone()
         if row is not None:
             job = dict(row)
-        else:
-            row = conn.execute(
-                """
-                SELECT *
-                FROM jobs
-                WHERE session_id = ?
-                  AND job_type = 'PIPELINE_STAGE'
-                ORDER BY COALESCE(updated_at, created_at) DESC, id DESC
-                LIMIT 1
-                """,
-                (brain_session_id,),
-            ).fetchone()
-            if row is not None:
-                job = dict(row)
 
     if job is None:
         rows = conn.execute(

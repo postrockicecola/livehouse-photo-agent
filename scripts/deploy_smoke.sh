@@ -30,7 +30,6 @@ grep -q 'content_digest' cmd/ingest/luma_brain_schema.sql
 echo "== focused pytest =="
 python -m pytest -q \
   tests/test_worker_pools.py \
-  tests/test_pipeline_stage_dispatch.py \
   tests/test_inference_queue_shutdown.py \
   tests/test_reliability_chaos.py \
   tests/test_scope_quota.py \

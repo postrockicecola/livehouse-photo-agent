@@ -415,7 +415,6 @@ def cmd_status(previews_dir: str) -> dict:
         find_brain_session_id,
         job_elapsed_seconds,
         latest_job_for_previews,
-        pipeline_view_from_job,
         pipeline_view_with_stages,
         session_activity_label,
     )

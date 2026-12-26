@@ -6,7 +6,7 @@ stable façade for load → run → persist without growing ``agent_routes``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Iterator, Optional
 
 from services.agent.conversation import (
     ChatFn,

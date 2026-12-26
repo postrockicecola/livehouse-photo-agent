@@ -443,15 +443,6 @@ def get_preferences(conn: sqlite3.Connection, owner: str) -> dict[str, str]:
     return {str(r["key"]): str(r["value"]) for r in rows}
 
 
-def delete_preference(conn: sqlite3.Connection, owner: str, key: str) -> bool:
-    cur = conn.execute(
-        "DELETE FROM preferences WHERE owner=? AND key=?",
-        (owner, (key or "").strip()),
-    )
-    conn.commit()
-    return bool(cur.rowcount)
-
-
 def preferences_prompt_block(prefs: dict[str, str]) -> str:
     """Format durable preferences for injection into the system prompt."""
     if not prefs:

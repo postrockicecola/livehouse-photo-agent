@@ -66,21 +66,6 @@ def _get_face_cascade() -> Optional[cv2.CascadeClassifier]:
     return _face_cascade
 
 
-def image_dhash_int(img_bgr: np.ndarray) -> int:
-    """64-bit difference hash; robust to small crops/rescale for burst-style dupes."""
-    if img_bgr is None or img_bgr.size == 0:
-        return 0
-    g = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
-    s = cv2.resize(g, (9, 8), interpolation=cv2.INTER_AREA)
-    diff = s[:, 1:] > s[:, :-1]
-    bits = diff.flatten()
-    h = 0
-    for i, b in enumerate(bits):
-        if b:
-            h |= 1 << i
-    return int(h)
-
-
 def image_phash_int(img_bgr: np.ndarray) -> int:
     """
     64-bit perceptual hash (``imagehash.phash``); used for gallery grouping / debug_info.phash.

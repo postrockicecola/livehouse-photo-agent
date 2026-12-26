@@ -251,12 +251,3 @@ export function buildShowcaseAgentReply(message: string): AgentChatResponse {
     error: null,
   };
 }
-
-export function showcaseAgentSessionMeta() {
-  return {
-    session_date: agentDemoManifest.session_date as string,
-    session_key: agentDemoManifest.session_key as string,
-    band_name: (agentDemoManifest as { band_name?: string }).band_name,
-    frame_count: FRAMES.length,
-  };
-}

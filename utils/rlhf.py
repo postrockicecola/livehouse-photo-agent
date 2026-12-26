@@ -16,11 +16,9 @@ Scores are normalised to [0, 1] after convergence (divide by max).
 from __future__ import annotations
 
 import json
-import math
 import os
 import random
 import sqlite3
-import time
 from collections import defaultdict
 from typing import Any
 

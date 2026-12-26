@@ -1,18 +1,9 @@
-"""Pydantic v2 schemas for structured VLM output validation — Stage 3 (fast / full) and Stage 4.
+"""Pydantic v2 schemas for structured VLM output validation — Stage 3 (fast / full).
 
 These models replace fragile hand-rolled coercion with declarative field validators and
 type constraints.  The legacy ``dict`` contract consumed by downstream pipeline stages is
-preserved via each model's ``to_parsed_dict()`` / ``to_parsed_list()`` method so callers
+preserved via each model's ``to_parsed_dict()`` method so callers
 need no changes.
-
-Usage (structured output path with instructor):
-    from inference.schemas import Stage3FullResponse
-    import instructor, openai
-
-    client = instructor.from_openai(openai.OpenAI(base_url=..., api_key=...))
-    result: Stage3FullResponse = client.chat.completions.create(
-        model=model_name, response_model=Stage3FullResponse, messages=[...]
-    )
 
 Usage (Pydantic-only validation layer on existing JSON string):
     from inference.schemas import Stage3FullResponse
@@ -444,45 +435,3 @@ class Stage3FullResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Stage 4 — editing suggestions
 # ---------------------------------------------------------------------------
-
-
-class Stage4EditingResponse(BaseModel):
-    """Stage 4 VLM output: a list of bilingual Lightroom-style editing action items.
-
-    Example::
-
-        Stage4EditingResponse.model_validate({
-            "editing_suggestions": ["压高光", {"zh": "降饱和", "en": "desaturate"}],
-        }).to_parsed_list()
-        # -> [{"zh": "压高光", "en": "压高光"},
-        #     {"zh": "降饱和", "en": "desaturate"}]
-    """
-
-    editing_suggestions: list[BilingualText] = Field(default_factory=list)
-
-    @field_validator("editing_suggestions", mode="before")
-    @classmethod
-    def _coerce_suggestions(cls, v: Any) -> list[Any]:
-        """Same 5-item bilingual cap as :meth:`Stage3FullResponse._coerce_suggestions`.
-
-        Example::
-
-            _coerce_suggestions(["压高光"])  # -> [BilingualText(zh="压高光", en="压高光")]
-        """
-        if not isinstance(v, list):
-            return []
-        out: list[BilingualText] = []
-        for x in v[:5]:
-            b = BilingualText.from_any(x)
-            if b.zh or b.en:
-                out.append(b)
-        return out
-
-    def to_parsed_list(self) -> list[dict[str, str]]:
-        """Return ``[{zh, en}, ...]`` for Stage4 callers.
-
-        Example::
-
-            Stage4EditingResponse().to_parsed_list()  # -> []
-        """
-        return [s.model_dump() for s in self.editing_suggestions]

@@ -10,7 +10,7 @@ rebate (and optional fast-score floor relief) so Stage2 can still see it.
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Mapping, MutableMapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -307,14 +307,6 @@ def evaluate_underexposure_salvage(
         "effective_tech_score": effective,
         "salvage_fast_score_min": _f(c, "fast_aesthetic_score_min"),
     }
-
-
-def apply_salvage_to_debug(
-    debug_info: MutableMapping[str, Any],
-    salvage: Mapping[str, Any],
-) -> None:
-    """Merge salvage result into Stage1 debug_info in-place."""
-    debug_info.update(dict(salvage))
 
 
 def stage2_gate_scores(

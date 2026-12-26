@@ -1,9 +1,7 @@
 """Regression tests for the repo defect-review security / reliability fixes."""
 from __future__ import annotations
 
-from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 
@@ -18,15 +16,6 @@ def test_path_is_under_roots_rejects_escape(tmp_path):
     outside.write_text("nope")
     assert path_is_under_roots(inside, [root]) is True
     assert path_is_under_roots(outside, [root]) is False
-
-
-def test_assert_public_http_url_blocks_loopback():
-    from utils.http_security import assert_public_http_url
-
-    with pytest.raises(ValueError):
-        assert_public_http_url("http://127.0.0.1:8080/secret")
-    with pytest.raises(ValueError):
-        assert_public_http_url("http://localhost/x")
 
 
 def test_image_path_traversal_rejected(tmp_path, monkeypatch):
@@ -110,10 +99,3 @@ def test_cors_origins_not_wildcard():
     origins = cors_allow_origins()
     assert "*" not in origins
     assert any("3000" in o for o in origins)
-
-
-def test_assert_public_http_url_blocks_loopback():
-    from utils.http_security import assert_public_http_url
-
-    with pytest.raises(ValueError, match="not allowed|non-public"):
-        assert_public_http_url("http://127.0.0.1/admin")

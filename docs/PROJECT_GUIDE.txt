@@ -191,7 +191,7 @@ reports/eval/      Recorded Run 报告（勿把 Simulated 当生产 SLO）
 deploy/            本地 compose / 启动辅助
 utils/             luma_brain、json_safe、http_security、stage3_dimensions
 Go 源码            cmd/ingest/ (main, scanner, executor, luma_brain*, …),
-                   cmd/preview-extractor/, cmd/jpeg-organizer/
+                   cmd/preview-extractor/
 
 
 ==============================================================================
@@ -259,7 +259,7 @@ Gallery chat（conversation_graph.py）：
   入口：ConversationalAgent.chat / stream_chat
 
 主叙事关键词：
-  Tools / Skills         skills/gallery|artifacts|memory|database
+  Tools / Skills         skills/gallery|artifacts|memory
   Intent routing         intent_router.py（高频口语确定性分流）
   Memory                 ConversationMemory / working_memory / preferences
   Observability          agent_events, GET /api/agent/trace

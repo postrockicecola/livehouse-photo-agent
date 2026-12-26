@@ -44,10 +44,6 @@ class OpticalConsoleParams:
         )
 
 
-# Back-compat alias
-OpticalP1Params = OpticalConsoleParams
-
-
 def parse_optical_console(raw: str | None) -> OpticalConsoleParams | None:
     if raw is None:
         return None
@@ -84,10 +80,6 @@ def parse_optical_console(raw: str | None) -> OpticalConsoleParams | None:
         flow_angle=flow_angle,
     )
     return params if params.is_active() else None
-
-
-def parse_optical_p1(raw: str | None) -> OpticalConsoleParams | None:
-    return parse_optical_console(raw)
 
 
 def _coerce_strength(value: Any) -> float:

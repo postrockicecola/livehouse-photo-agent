@@ -677,15 +677,3 @@ def plan_dispatch_for_job_ids(
     """Load dispatch metadata and run :func:`plan_dispatch`."""
     rows = get_jobs_dispatch_metadata(conn, job_ids)
     return plan_dispatch(conn, rows, policy=policy)
-
-
-def by_type_counts(job_ids: list[int], conn: Any) -> dict[str, int]:
-    """Helper for logging: count job types for a list of ids (requires DB)."""
-    if not job_ids:
-        return {}
-    rows = get_jobs_dispatch_metadata(conn, job_ids)
-    out: dict[str, int] = {}
-    for r in rows:
-        jt = str(r.get("job_type") or "UNKNOWN")
-        out[jt] = out.get(jt, 0) + 1
-    return out

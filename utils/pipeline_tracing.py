@@ -302,50 +302,6 @@ class PipelineTraceSession:
             except Exception:
                 logger.debug("OTEL pipeline span export failed", exc_info=True)
 
-    def maybe_otel_span(self, name: str, **attrs: Any) -> Any:
-        if self._otel is None:
-            return _NoopCm()
-        return _OtelSpanCm(self._otel, name, attrs)
-
-
-@dataclass
-class _NoopCm:
-    def __enter__(self) -> None:
-        return None
-
-    def __exit__(self, *args: Any) -> None:
-        return None
-
-
-class _OtelSpanCm:
-    def __init__(self, tracer: Any, name: str, attrs: dict[str, Any]) -> None:
-        self._tracer = tracer
-        self._name = name
-        self._attrs = attrs
-        self._span = None
-        self._cm = None
-
-    def __enter__(self) -> None:
-        try:
-            attrs = {
-                str(k): str(v) if not isinstance(v, (bool, int, float)) else v
-                for k, v in self._attrs.items()
-                if v is not None
-            }
-            self._cm = self._tracer.start_as_current_span(self._name, attributes=attrs)
-            self._span = self._cm.__enter__()
-        except Exception:
-            self._span = None
-        return None
-
-    def __exit__(self, *args: Any) -> None:
-        try:
-            if self._cm is not None:
-                self._cm.__exit__(*args)
-        except Exception:
-            pass
-        return None
-
 
 def trace_out_dir(source_dir: Path) -> Path:
     return source_dir / ".luma_pipeline_staged" / "pipeline_traces"

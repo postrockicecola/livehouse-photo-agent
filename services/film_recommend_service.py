@@ -86,10 +86,6 @@ def recommend_film_for_row(
 
     if scored:
         best_score, variant_id, label_zh, reason_tpl, tag = scored[0]
-        alts = [
-            {"variant": v, "label_zh": lab, "reason": f"{why}（次选）"}
-            for _, v, lab, why, _t in scored[1:3]
-        ]
         file_name = str(row.get("file") or "").strip() or "这张"
         reason_zh = (
             f"根据「{file_name}」的标签/说明匹配到{reason_tpl}"

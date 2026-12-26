@@ -8,9 +8,9 @@ rows are reported as ``coverage`` and excluded from the gate denominator.
 """
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Iterable, Mapping
 
-from inference.parsers import PARSE_FAIL, PARSE_REGEX, inspect_raw_dims
+from inference.parsers import PARSE_FAIL, PARSE_REGEX
 from utils.stage3_dimensions import STAGE3_DIM_KEYS
 
 SCHEMA = "metrics.validity.v1"
@@ -178,36 +178,3 @@ def evaluate_validity_gate(
         "result": "fail" if failed else "pass",
         "checks": checks,
     }
-
-
-def inspect_raw_json_validity(raw_obj: Any) -> dict[str, Any]:
-    """Unit-test helper: dim presence on a parsed JSON object (no model)."""
-    _, missing, coerced = inspect_raw_dims(raw_obj)
-    return {
-        "missing_dims": missing,
-        "coerced_dims": coerced,
-        "all_dims_missing": len(missing) == len(STAGE3_DIM_KEYS),
-    }
-
-
-def merge_gate(
-    *gates: Optional[Mapping[str, Any]],
-    name: str = "release",
-) -> dict[str, Any]:
-    """Combine validity / suite gates. skip-only → skip; any fail → fail."""
-    checks: list[dict[str, Any]] = []
-    results: list[str] = []
-    for gate in gates:
-        if not gate:
-            continue
-        results.append(str(gate.get("result") or "skip"))
-        for row in gate.get("checks") or []:
-            if isinstance(row, Mapping):
-                checks.append(dict(row))
-    if any(r == "fail" for r in results):
-        result = "fail"
-    elif any(r == "pass" for r in results):
-        result = "pass"
-    else:
-        result = "skip"
-    return {"name": name, "result": result, "checks": checks}

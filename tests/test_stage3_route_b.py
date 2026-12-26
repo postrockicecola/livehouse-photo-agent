@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from inference.providers.registry import get_provider_spec
+from inference.providers.registry import all_provider_specs
 from services.processor.pipeline_image_ops import assess_stage1_opencv
 from services.processor.stages.deep_analysis import (
     stage3_inference_request_metadata,
@@ -77,8 +77,7 @@ def test_route_b_fast_pass_uses_smaller_thumbnail() -> None:
 
 
 def test_openai_cloud_provider_is_discoverable() -> None:
-    spec = get_provider_spec("openai")
-    assert spec is not None
+    spec = next(s for s in all_provider_specs() if s.id == "openai")
     assert spec.supports_remote_endpoint is True
 
 

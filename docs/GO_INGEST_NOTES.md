@@ -16,7 +16,6 @@
 |---|---|
 | `cmd/ingest/` | **接入层主进程**（常驻）：发现新照片 → 落地归档 → 登记账本 → 通知 Python |
 | `cmd/preview-extractor/` | 从 ARW 抽预览 JPEG，被 ingest 以子进程方式调用，也可独立跑 |
-| `cmd/jpeg-organizer/` | 按 EXIF 日期归档 JPEG（channel worker 池） |
 
 关键点：**接入层不做任何图像分析**。它和 Python 侧只通过三样东西耦合——
 归档目录里的文件、`luma_brain.db` 的表、以及一个 HTTP 钩子。
@@ -222,15 +221,7 @@ wg.Wait()
 两处闭包传参风格不统一：`ingest_sd_brain.go` 用 `p := p` 重新声明，
 preview-extractor 用显式传参 `go func(fName, srcDir, ...)`。都正确。
 
-### 7.2 Channel 扇出的固定 worker 池
-
-`cmd/jpeg-organizer/main.go`：先起固定数量 worker，用无缓冲 channel 喂任务，
-`close(jch)` 后 `wg.Wait()`。任务多且单个很短时比 7.1 省创建成本。
-
-两个细节：复制缓冲 `buf` **每个 worker 各分配一个**（不共享）；
-`seenDir` 这个「已创建目录」缓存用 `mkdirMu` 保护，省掉重复 `MkdirAll` 系统调用。
-
-### 7.3 Fire-and-forget
+### 7.2 Fire-and-forget
 
 - `go triggerGalleryCheck(hook, 25*time.Second)`：通知 Python 的 HTTP 钩子，
   不阻塞下一轮扫卡，超时靠 `http.Client{Timeout}` 兜住，UA 是 `livehouse-ingest-worker/1`。
@@ -239,7 +230,7 @@ preview-extractor 用显式传参 `go func(fName, srcDir, ...)`。都正确。
   该标志的读写全部在 `stateMu` 持锁区间内，`SessionState` 的每次字段修改也都单独加锁
   （`executor.go` 里那些小的 `Lock/Unlock` 块），所以没有数据竞争。
 
-### 7.4 共享状态保护手段汇总
+### 7.3 共享状态保护手段汇总
 
 | 手段 | 用在哪 |
 |---|---|

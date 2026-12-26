@@ -77,17 +77,6 @@ class InferencePriorityQueue:
     def __bool__(self) -> bool:
         return bool(self._heap)
 
-    def peek_top(self, n: int = 10) -> List[ImageTask]:
-        """
-        Inspect up to ``n`` tasks with highest scores **without** removing them.
-
-        Copies and sorts heap entries; cost is O(N log N).
-        """
-        if n <= 0 or not self._heap:
-            return []
-        ranked = sorted(self._heap, key=lambda x: (x[0], x[1]))
-        return [x[2] for x in ranked[:n]]
-
     def drain_desc(self) -> Iterator[ImageTask]:
         """Yield all tasks from highest ``score`` to lowest."""
         while self._heap:
