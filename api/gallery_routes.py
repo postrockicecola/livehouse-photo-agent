@@ -559,11 +559,14 @@ def put_gallery_curation(req: GalleryCurationPutRequest):
 @router.get("/api/gallery/taste")
 def get_gallery_taste():
     from services.taste_profile import few_shot_prompt_block, read_taste_profile
+    from taste.scores import read_taste_scores
 
     base_dir = _runtime_base_dir()
     profile = read_taste_profile(base_dir)
+    learned = read_taste_scores(base_dir) is not None
     return {
-        "active": profile is not None,
+        "active": learned or profile is not None,
+        "learned": learned,
         "profile": profile,
         "few_shot_preview": few_shot_prompt_block(profile) if profile else "",
         "previews_dir": base_dir,
@@ -994,8 +997,11 @@ def get_gallery_results(
     if offset == 0 and limit > 1 and total > 0:
         film_prewarm_task_id = try_enqueue_gallery_cinestill_prewarm(source_dir=active)
     from services.taste_profile import read_taste_profile
+    from taste.scores import read_taste_scores
 
-    taste_active = effective_sort == "personalized" and read_taste_profile(active) is not None
+    taste_active = effective_sort == "personalized" and (
+        read_taste_scores(active) is not None or read_taste_profile(active) is not None
+    )
     grouped = effective_sort == "diverse"
     return {
         "count": total,

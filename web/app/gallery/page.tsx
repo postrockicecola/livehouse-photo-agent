@@ -135,6 +135,7 @@ export default function HomePage() {
   const [gallerySortPersonalized, setGallerySortPersonalized] = useState(false);
   const [galleryDiverse, setGalleryDiverse] = useState(false);
   const [tasteProfile, setTasteProfile] = useState<TasteProfile | null>(null);
+  const [tasteActive, setTasteActive] = useState(false);
   const [tasteMsg, setTasteMsg] = useState("");
 
   const gallerySort: GallerySort = galleryDiverse
@@ -434,9 +435,11 @@ export default function HomePage() {
     try {
       const t = await fetchTasteProfile(API_BASE);
       setTasteProfile(t.profile);
+      setTasteActive(t.active);
       setTasteMsg(t.active ? "" : "勾选至少 5 张图并保存后，可生成「我的口味」排序");
     } catch {
       setTasteProfile(null);
+      setTasteActive(false);
     }
   }, [API_BASE]);
 
@@ -1196,8 +1199,12 @@ export default function HomePage() {
                   type="button"
                   aria-pressed={gallerySort === "personalized"}
                   onClick={() => setGallerySortPersonalizedPref(true)}
-                  disabled={analysisRunning || !tasteProfile}
-                  title={!tasteProfile ? "需先勾选≥5张并保存以学习口味" : undefined}
+                  disabled={analysisRunning || !tasteActive}
+                  title={
+                    tasteActive
+                      ? undefined
+                      : "运行 python -m taste.rank 从历史交付学习，或勾选≥5张并保存"
+                  }
                   className={[
                     "rounded-[3px] px-2.5 py-1 text-[10px] transition-colors disabled:opacity-35",
                     gallerySort === "personalized"

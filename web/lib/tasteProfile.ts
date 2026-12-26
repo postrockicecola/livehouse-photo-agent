@@ -11,6 +11,8 @@ export type TasteProfile = {
 
 export type TasteGetResponse = {
   active: boolean;
+  /** Scores learned from past deliveries exist for this show (see taste/rank.py). */
+  learned?: boolean;
   profile: TasteProfile | null;
   few_shot_preview?: string;
   previews_dir?: string;

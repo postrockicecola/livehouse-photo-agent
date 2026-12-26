@@ -135,3 +135,18 @@ export const QUALITY_COST_POINTS = [
 ] as const;
 
 /* Numbers below are sourced from reports/eval/* — do not invent latency/cost. */
+
+/** Walk-forward replay on real deliveries. Copied from reports/taste/replay.json → holdout. */
+export const TASTE_REPLAY = {
+  shows: 14,
+  frames: 27413,
+  delivered: 1322,
+  reportPath: "reports/taste/replay.json",
+  /** Delivered moments found in the top 5 / 10 / 20% of the burst-folded Gallery. */
+  moments: [
+    { ranker: "原流水线分", at: [0.3354, 0.5334, 0.7664] },
+    { ranker: "学到的口味", at: [0.3693, 0.5694, 0.7626] },
+  ],
+  gainAt10: { mean: 0.0361, ci95: [0.0006, 0.0779], showsImproved: 9 },
+  vlm: { calls: 673, deliveredSeenActual: 35, deliveredSeenIfTasteChose: 86 },
+} as const;

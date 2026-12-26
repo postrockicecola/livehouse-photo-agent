@@ -586,11 +586,17 @@ def load_gallery_page(
     from utils.config_loader import ConfigLoader
 
     from services.taste_profile import personalized_sort_metric, read_taste_profile
+    from taste.scores import read_taste_scores, taste_sort_metric
 
+    # Prefer taste learned from past deliveries; the per-session profile is the fallback.
+    taste_scores = read_taste_scores(base_dir) if sort == "personalized" else None
     taste_profile = read_taste_profile(base_dir) if sort == "personalized" else None
 
     def _row_sort_key(row: dict) -> float:
         try:
+            if taste_scores is not None:
+                # Picks each burst's representative; taste then orders the bursts below.
+                return _sort_metric(row, "overall")
             if sort == "personalized":
                 return personalized_sort_metric(row, taste_profile)
             return _sort_metric(row, sort)
@@ -634,6 +640,8 @@ def load_gallery_page(
         else:
             indices = sorted(range(total_raw), key=lambda i: _row_sort_key(rows_ro[i]), reverse=True)
             total = total_raw
+        if taste_scores is not None:
+            indices.sort(key=lambda i: taste_sort_metric(rows_ro[i], taste_scores), reverse=True)
 
     start = min(offset, total)
     end = min(start + limit, total)

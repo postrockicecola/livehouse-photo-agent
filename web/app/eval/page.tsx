@@ -10,6 +10,7 @@ import {
   QUANT_COMPARE_NOTE,
   STAGE3_HEADLINE,
   STRATEGY_ROWS,
+  TASTE_REPLAY,
 } from "@/lib/evalShowcase";
 
 export const metadata: Metadata = {
@@ -36,6 +37,51 @@ export default function EvalPage() {
         <p className="mt-4 max-w-2xl text-sm leading-relaxed text-white/40">
           数字来自仓库内已提交报告。空单元格表示尚无真实测量，不填估算。每条结果带 provenance。
         </p>
+
+        <section className="mt-10">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-light text-white/88">用真实交付记录回放</h2>
+            <ProvenanceBadge kind="recorded" />
+          </div>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-white/45">
+            标签是摄影师实际导出的照片，不是模型预标。每场只用更早日期的演出训练，再给这一场排序。留出集：
+            {TASTE_REPLAY.shows} 场、{TASTE_REPLAY.frames.toLocaleString("en-US")} 张，其中交付{" "}
+            {TASTE_REPLAY.delivered.toLocaleString("en-US")} 张。
+          </p>
+          <div className="mt-4 overflow-x-auto rounded-xl border border-white/[0.08]">
+            <table className="w-full min-w-[480px] text-left text-sm">
+              <thead className="border-b border-white/[0.08] bg-white/[0.03] text-[11px] text-white/45">
+                <tr>
+                  <th className="px-3 py-2.5 font-normal">只看排在前面的</th>
+                  <th className="px-3 py-2.5 font-normal">5%</th>
+                  <th className="px-3 py-2.5 font-normal">10%</th>
+                  <th className="px-3 py-2.5 font-normal">20%</th>
+                </tr>
+              </thead>
+              <tbody className="tabular-nums text-white/65">
+                {TASTE_REPLAY.moments.map((row) => (
+                  <tr key={row.ranker} className="border-b border-white/[0.06]">
+                    <td className="px-3 py-3 text-white/85">{row.ranker}</td>
+                    {row.at.map((value, i) => (
+                      <td key={i} className="px-3 py-3">
+                        {(value * 100).toFixed(1)}%
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 max-w-2xl text-[12px] leading-relaxed text-white/40">
+            表中是能找到的交付瞬间比例（相册默认折叠连拍）。前 10% 处比原流水线多{" "}
+            {(TASTE_REPLAY.gainAt10.mean * 100).toFixed(1)} 个百分点（95% CI{" "}
+            {(TASTE_REPLAY.gainAt10.ci95[0] * 100).toFixed(1)}–{(TASTE_REPLAY.gainAt10.ci95[1] * 100).toFixed(1)}
+            ），{TASTE_REPLAY.shows} 场中 {TASTE_REPLAY.gainAt10.showsImproved} 场更好；看到 20% 时两者没有差别。同样{" "}
+            {TASTE_REPLAY.vlm.calls} 次 VLM 调用，当时覆盖 {TASTE_REPLAY.vlm.deliveredSeenActual} 张交付照，由口味挑选则为{" "}
+            {TASTE_REPLAY.vlm.deliveredSeenIfTasteChose} 张。
+          </p>
+          <p className="mt-1 font-mono text-[10px] text-white/25">{TASTE_REPLAY.reportPath}</p>
+        </section>
 
         <section className="mt-10 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5">
           <div className="flex flex-wrap items-center gap-2">
