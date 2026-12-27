@@ -75,18 +75,22 @@ def test_face_detector_is_ready_for_every_first_thread(monkeypatch):
     import threading
     import time
     from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
 
     from engine.operators import stage2_prefilter as prefilter
 
-    load = prefilter.cv2.CascadeClassifier
+    class SlowCascade:
+        def __init__(self, _path):
+            time.sleep(0.02)
 
-    def slow_load(path):
-        time.sleep(0.02)
-        return load(path)
+        def empty(self):
+            return False
 
     monkeypatch.setattr(prefilter, "_face_cascade", None)
     monkeypatch.setattr(prefilter, "_face_cascade_init_attempted", False)
-    monkeypatch.setattr(prefilter.cv2, "CascadeClassifier", slow_load)
+    # Some OpenCV builds (CI) ship without Haar cascades, so none of the real API is needed here.
+    monkeypatch.setattr(prefilter.cv2, "CascadeClassifier", SlowCascade, raising=False)
+    monkeypatch.setattr(prefilter.cv2, "data", SimpleNamespace(haarcascades=""), raising=False)
     barrier = threading.Barrier(4)
 
     def first_call(_):
