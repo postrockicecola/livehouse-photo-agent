@@ -108,7 +108,7 @@ A5. 主路径（必须先背熟）
   · 每次模型 attempt 写入 ledger，供 Infra 归因。
 
 
-流水线阶段常量见 services/pipeline_stages.py：
+流水线阶段常量见 utils/pipeline_stages.py：
 
   PREPARE_INPUT → STAGE1_FILTER → STAGE2_FAST_SCORE → STAGE3_VLM
   → WRITE_ARTIFACT → FINALIZE

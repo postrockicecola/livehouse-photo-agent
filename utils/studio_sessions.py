@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from services.pipeline_stages import CANONICAL_PIPELINE_STAGES
+from utils.pipeline_stages import CANONICAL_PIPELINE_STAGES
 from utils.runtime_session import archive_root_for_previews, read_latest_session_pointer
 
 # Short labels for the studio pipeline bar (subset of canonical stages).

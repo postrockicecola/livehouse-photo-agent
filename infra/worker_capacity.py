@@ -6,7 +6,7 @@ Binds together:
       Detected via ``CELERY_WORKER_CONCURRENCY`` or the Celery ``Worker.concurrency`` handle.
     - **Operator clamp** — ``LIVEHOUSE_WORKER_ADMISSION_CAP`` ceilings every pool.
     - **Per executor class** — ``LIVEHOUSE_WORKER_POOL_CAPS`` as ``infer=4,ingest=8,...`` keys are
-      normalized like ``services.worker_pools.normalize_executor_class``.
+      normalized like ``utils.worker_pools.normalize_executor_class``.
     - **Inference-side bound** — ``LIVEHOUSE_WORKER_INFERENCE_PROVIDER_SLOTS`` expresses the dominant
       VLM / HTTP concurrency the host can absorb (YAML ``model.max_concurrent_requests`` is the
       source of truth in config; ops should mirror it here because beat/API processes do not read
@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from services.worker_pools import EXECUTOR_GENERAL, EXECUTOR_INFERENCE, normalize_executor_class
+from utils.worker_pools import EXECUTOR_GENERAL, EXECUTOR_INFERENCE, normalize_executor_class
 
 
 def resolve_celery_concurrency(worker_sender: Any | None = None) -> int:

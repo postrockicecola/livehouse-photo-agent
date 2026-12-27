@@ -10,10 +10,10 @@ from inference.router import InferenceRouter
 from inference.types import InferenceRequest, InferenceResponse
 from utils.config_loader import ConfigLoader
 from utils.luma_brain import (
-    _migrate_model_run_attempts_table,
     list_model_run_attempts_for_runs,
     replace_model_run_attempts,
 )
+from utils.luma_brain.db import _migrate_model_run_attempts_table
 
 
 class _PrimaryProvider(InferenceProvider):

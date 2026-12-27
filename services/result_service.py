@@ -11,7 +11,7 @@ from typing import cast
 from urllib.parse import quote
 
 from services.image_service import read_exif_orientation_tag
-from services.jpeg_exif_orientation import (
+from utils.jpeg_exif_orientation import (
     rotation_needed_for_pixels,
     sync_gallery_entry_display_dimensions,
 )

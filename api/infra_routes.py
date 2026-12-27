@@ -960,9 +960,9 @@ def infra_worker_pools():
     Logical **executor pools**: remaining admission slots per routing class (``workers.capacity`` minus live
     pipeline-active ``jobs`` on ONLINE workers), plus SSOT worker rows grouped by ``workers.worker_type``.
     Operators set ``LIVEHOUSE_EXECUTOR_CLASS`` on Celery workers; jobs derive a required pool from job type /
-    stage (see ``services.worker_pools`` module doc).
+    stage (see ``utils.worker_pools`` module doc).
     """
-    from services.worker_pools import JOB_ROUTING_EXECUTOR_CLASSES, KNOWN_EXECUTOR_CLASSES
+    from utils.worker_pools import JOB_ROUTING_EXECUTOR_CLASSES, KNOWN_EXECUTOR_CLASSES
     from utils.luma_brain import executor_pool_headroom_for_dispatch
 
     conn = _with_conn()

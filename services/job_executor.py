@@ -3,7 +3,7 @@ Orchestrates ``tasks.run_job``: worker handshake, claim, path resolution, pipeli
 
 **Recommended main path (execution core):** ``ingest → seed jobs → tasks.run_job(job_id) → *JobExecutor* →
 :class:`~services.processor.pipeline_stage_runner.PipelineStageRunner` → inference →
-artifacts (:mod:`services.job_artifacts`, ``analysis_results.json``, ``job_events``).
+artifacts (:mod:`utils.job_artifacts`, ``analysis_results.json``, ``job_events``).
 
 Celery is a stateless trigger; SSOT is ``jobs`` + ``job_events``. Do not add parallel executor
 entrypoints without updating this contract.
@@ -27,7 +27,7 @@ from celery.utils.log import get_task_logger
 from infra.otel_bootstrap import set_current_span_attributes
 from infra.worker_manager import WorkerManager, long_task_heartbeat
 from services.gallery_film_prewarm import enqueue_gallery_cinestill_prewarm
-from services.job_artifacts import (
+from utils.job_artifacts import (
     build_executor_success_base,
     build_success_artifact_event_payload,
 )

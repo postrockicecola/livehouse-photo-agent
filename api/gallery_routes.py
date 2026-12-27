@@ -24,15 +24,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from services.gallery_film_prewarm import (
     try_enqueue_gallery_cinestill_prewarm,
 )
+from services.film_presets import FILM_VARIANT_IDS
 from services.film_render_service import (
     AUTOMATED_VARIANT_ID,
-    FILM_VARIANT_IDS,
     path_allowed_for_film_render,
     render_film_to_cache,
 )
 from services.edit_adjustments import EditAdjustments, parse_edit_adjustments_response
 from services.image_service import ImageService
-from services.jpeg_exif_orientation import rotation_needed_for_pixels
+from utils.jpeg_exif_orientation import rotation_needed_for_pixels
 from services import gallery_runtime
 from services.gallery_runtime import configure_base_dir as configure_gallery_routes
 from services.gallery_runtime import path_resolver as _path_resolver
@@ -229,7 +229,7 @@ def _auto_capture_rotation(path_abs: str) -> int:
     Orientation is immutable per file, so caching is safe and keeps ``/image`` cheap even
     on cache hits. Returns 0 for EXIF-carrying JPEGs (``exif_transpose`` handles those).
     """
-    from services.jpeg_exif_orientation import resolve_capture_rotation_degrees
+    from utils.jpeg_exif_orientation import resolve_capture_rotation_degrees
 
     try:
         return int(resolve_capture_rotation_degrees(path_abs))

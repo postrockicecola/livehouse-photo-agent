@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from services.film_render_service import FILM_VARIANT_IDS
+from services.film_presets import FILM_VARIANT_IDS
 from services.vibe_film_policy import (
     FILM_VARIANT_SESSION_VIBE,
     effective_film_variant_for_export,

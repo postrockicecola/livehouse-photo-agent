@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from services.pipeline_stages import STAGE_JOB_TYPE
+from utils.pipeline_stages import STAGE_JOB_TYPE
 
 # Canonical executor classes referenced by routing and dashboards.
 EXECUTOR_ORCHESTRATOR = "orchestrator"

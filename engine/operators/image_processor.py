@@ -176,7 +176,7 @@ class ImageProcessor:
             if img is not None:
                 return img, None
             if Path(p).suffix.lower() in {".heic", ".heif"}:
-                from services.jpeg_exif_orientation import open_display_ready_image
+                from utils.jpeg_exif_orientation import open_display_ready_image
 
                 pil_rgb = open_display_ready_image(p).convert("RGB")
                 return cv2.cvtColor(np.asarray(pil_rgb), cv2.COLOR_RGB2BGR), None
@@ -198,7 +198,7 @@ class ImageProcessor:
         out: Dict[str, Any] = {}
         p = str(image_path)
         try:
-            from services.jpeg_exif_orientation import open_display_ready_image
+            from utils.jpeg_exif_orientation import open_display_ready_image
 
             im = open_display_ready_image(p, 0)
             w, h = im.size
@@ -694,7 +694,7 @@ class ImageProcessor:
     @staticmethod
     def _decode_oriented_rgb(image_path: str) -> "Image.Image":
         """Open + EXIF/RAW-sibling orient + normalize to RGB (size-independent, the costly part)."""
-        from services.jpeg_exif_orientation import (
+        from utils.jpeg_exif_orientation import (
             open_display_ready_image,
             resolve_capture_rotation_degrees,
         )

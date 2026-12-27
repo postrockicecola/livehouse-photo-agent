@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from services.film_render_service import FILM_VARIANT_IDS
+from services.film_presets import FILM_VARIANT_IDS
 from services.vibe_film_policy import FilmVibeDecision, _KEYWORDS, _VIBE_RULES, _DEFAULT_VARIANT
 
 _TOKEN_SPLIT = re.compile(r"[\s,;/|]+")

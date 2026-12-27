@@ -558,7 +558,7 @@ def plan_dispatch(
     for ingest). Missing / stale rows are ignored upstream.
     """
     p = policy or DispatchPolicy.from_env()
-    from services.worker_pools import required_executor_class_for_job
+    from utils.worker_pools import required_executor_class_for_job
 
     for r in candidate_rows:
         if "required_executor_class" not in r:

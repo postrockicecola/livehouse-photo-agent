@@ -11,7 +11,7 @@ import requests
 
 from inference.parsers import clean_json_response
 from inference.providers.ollama import resolve_ollama_base_urls
-from services.film_render_service import FILM_VARIANT_IDS
+from services.film_presets import FILM_VARIANT_IDS
 from services.vibe_film_policy import FilmVibeDecision, _VIBE_RULES
 
 logger = logging.getLogger(__name__)

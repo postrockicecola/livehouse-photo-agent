@@ -8,9 +8,9 @@ echo "== py_compile (Batch D/E hot paths) =="
 python -m py_compile \
   services/job_executor.py \
   services/job_lifecycle.py \
-  services/worker_pools.py \
+  utils/worker_pools.py \
   services/job_dispatch.py \
-  utils/luma_brain.py \
+  utils/luma_brain/*.py \
   inference/queue.py \
   infra/metrics.py \
   infra/scope_quota.py \
