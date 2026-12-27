@@ -17,8 +17,8 @@ from typing import Any, Dict
 
 from utils.config_loader import ConfigLoader
 from utils.logging_setup import attach_file_handler, configure_logging
-from engine.models.vlm_model import LivehouseVLM
-from inference.client import inference_client_from_model_config
+from inference.client import InferenceClient, inference_client_from_model_config
+from inference.providers.ollama import resolve_ollama_base_urls, verify_ollama_connection
 from services.processor.pipeline_image_ops import apply_delivery_mode_overrides
 
 configure_logging()
@@ -111,25 +111,6 @@ class AestheticPipeline:
 
         self.file_lock = Lock()
         self.progress_lock = Lock()
-        self.stats = {
-            "processed": 0,
-            "failed": 0,
-            "skipped": 0,
-            "fast_rejected": 0,
-            "stage1_rejected": 0,
-            "stage2_rejected": 0,
-            "stage1_passed": 0,
-            "vlm_fallback": 0,
-            "fallback_count": 0,
-            "stage3_latencies_sec": [],
-            "stage3_fast_pass_latencies_sec": [],
-            "stage3_full_pass_latencies_sec": [],
-            "stage3_wall_latencies_sec": [],
-            "stage3_fast_only_count": 0,
-            "stage3_full_count": 0,
-            "stage3_early_exit_ratio": 0.0,
-        }
-
         logger.info("Pipeline initialized | Source: %s", self.source_dir)
 
     def close(self) -> None:
@@ -138,44 +119,16 @@ class AestheticPipeline:
         if callable(shutdown):
             shutdown()
 
-    def _build_inference_client(self, model_config: Dict[str, Any], max_conc: int) -> Any:
-        """
-        Build inference entrypoint.
-        Default keeps legacy LivehouseVLM; optional switch enables new inference layer.
-        """
-        provider = str(model_config.get("provider", "ollama") or "ollama").strip().lower()
-        use_inference_layer = bool(model_config.get("use_inference_layer", False))
-        mq = self._max_inference_queue_size
-        _ht = model_config.get("inference_hard_timeout_seconds")
-        hard_to: int | None = None if _ht is None or _ht == "" else int(_ht)
-
-        if not use_inference_layer:
-            return LivehouseVLM(
-                endpoint=model_config["endpoint"],
-                model_name=model_config["model_name"],
-                timeout=model_config["timeout"],
-                temperature=model_config["temperature"],
-                num_predict=model_config["num_predict"],
-                max_retries=model_config["max_retries"],
-                retry_delay=model_config["retry_delay"],
-                queue_wait_timeout_seconds=float(model_config.get("queue_wait_timeout_seconds", 60)),
-                fallback_model_name=model_config.get("fallback_model_name") or None,
-                fallback_num_predict=model_config.get("fallback_num_predict"),
-                max_concurrent_requests=max(1, max_conc),
-                max_inference_queue_size=mq,
-                inference_hard_timeout_seconds=hard_to,
-                ollama_endpoints=model_config.get("ollama_endpoints"),
-                ollama_ports=model_config.get("ollama_ports"),
-                ollama_host=model_config.get("ollama_host"),
-            )
-
-        logger.info("Using inference layer provider=%s", provider)
-        return inference_client_from_model_config(
+    def _build_inference_client(self, model_config: Dict[str, Any], max_conc: int) -> InferenceClient:
+        client = inference_client_from_model_config(
             model_config,
             max_concurrent_requests=max(1, max_conc),
-            max_inference_queue_size=mq,
-            inference_hard_timeout_seconds=hard_to,
+            max_inference_queue_size=self._max_inference_queue_size,
         )
+        provider = str(model_config.get("provider") or "ollama").strip().lower()
+        if provider == "ollama" and not model_config.get("route_b_enabled"):
+            verify_ollama_connection(resolve_ollama_base_urls(model_config), str(model_config["model_name"]))
+        return client
 
     def run(self, max_workers: int = None, enable_checkpoint: bool = True) -> Dict[str, Any]:
         from services.processor.pipeline_stage_runner import PipelineStageRunner
@@ -195,17 +148,12 @@ class AestheticPipeline:
         r1 = runner.run_stage1_filter(max_workers=max_workers, enable_checkpoint=enable_checkpoint)
         r2 = runner.run_stage2_fast_score(max_workers=max_workers)
         r3 = runner.run_stage3_vlm(
-            max_workers=max_workers, conn=None, enable_checkpoint=enable_checkpoint
+            max_workers=max_workers, enable_checkpoint=enable_checkpoint
         )
         wa = runner.run_write_artifact()
         elapsed = time.time() - start_time
         st = wa.get("stats") or {}
-        self.stats["processed"] = int(st.get("processed", 0))
-        self.stats["failed"] = int(r3.get("failed", 0))
-        self.stats["skipped"] = int(r1.get("checkpoint_skipped", 0))
-        self.stats["fast_rejected"] = int(st.get("fast_rejected", 0))
-        self.stats["vlm_fallback"] = int(st.get("vlm_fallback", 0))
-        self.stats["fallback_count"] = int(st.get("fallback_count", 0))
+        processed = int(st.get("processed", 0))
         total = int(r1.get("total", 0))
         stage1_image_count = int(r1.get("stage1_pass", 0)) + int(r1.get("stage1_reject", 0))
         stage2_image_count = int(r2.get("total_in", 0))
@@ -225,7 +173,7 @@ class AestheticPipeline:
             "stage1_in": stage1_image_count,
             "stage2_in": stage2_image_count,
             "stage3_in": stage3_image_count,
-            "processed": int(self.stats["processed"]),
+            "processed": processed,
             "stage1_wall_ms": int(r1.get("inference_wall_ms", 0)),
             "stage2_wall_ms": int(r2.get("inference_wall_ms", 0)),
             "stage3_wall_ms": int(r3.get("inference_wall_ms", 0)),
@@ -247,8 +195,8 @@ class AestheticPipeline:
         logger.info("pipeline run summary | %s", run_summary)
         return {
             "total": total,
-            "processed": self.stats["processed"],
-            "failed": self.stats["failed"],
+            "processed": processed,
+            "failed": int(r3.get("failed", 0)),
             "time_cost": round(elapsed, 3),
             "stage1_image_count": stage1_image_count,
             "stage2_image_count": stage2_image_count,

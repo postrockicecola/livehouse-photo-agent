@@ -2,9 +2,7 @@ from __future__ import annotations
 
 from inference.providers.registry import all_provider_specs
 from services.processor.pipeline_image_ops import assess_stage1_opencv
-from services.processor.stages.deep_analysis import (
-    stage3_inference_request_metadata,
-)
+from services.processor.stages.stage3_inference import stage3_inference_request_metadata
 from utils.config_loader import ConfigLoader
 
 
@@ -33,7 +31,6 @@ def test_route_b_uses_dedicated_cloud_provider_and_env_key(monkeypatch) -> None:
     assert resolved["model_name"] == "qwen3-vl-plus"
     assert resolved["api_key"] == "sk-test"
     assert resolved["temperature"] == 0.0
-    assert resolved["use_inference_layer"] is True
     assert config["model"]["provider"] == "ollama"
 
 

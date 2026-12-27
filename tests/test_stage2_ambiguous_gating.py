@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from engine.operators.stage2_prefilter import row_ambiguous_tags
 from services.processor.pipeline_image_ops import apply_stage3_candidates_gating
-from services.processor.stages.deep_analysis import should_run_full_after_fast
+from services.processor.stages.stage3_batch import should_run_full_after_fast
 
 
 def _row(name: str, tech: float, fast: float, *, ambiguous: list[str] | None = None) -> dict:
@@ -68,3 +68,30 @@ def test_should_run_full_skips_parse_fallback():
         {"score": 90, "tags": ["moment"], "used_fallback_defaults": True},
         debug_info={"blur_type": "motion_blur"},
     )
+
+
+def test_face_detector_is_ready_for_every_first_thread(monkeypatch):
+    """Concurrent first calls must all wait for the cascade instead of skipping the face check."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from engine.operators import stage2_prefilter as prefilter
+
+    load = prefilter.cv2.CascadeClassifier
+
+    def slow_load(path):
+        time.sleep(0.02)
+        return load(path)
+
+    monkeypatch.setattr(prefilter, "_face_cascade", None)
+    monkeypatch.setattr(prefilter, "_face_cascade_init_attempted", False)
+    monkeypatch.setattr(prefilter.cv2, "CascadeClassifier", slow_load)
+    barrier = threading.Barrier(4)
+
+    def first_call(_):
+        barrier.wait()
+        return prefilter._get_face_cascade()
+
+    with ThreadPoolExecutor(4) as pool:
+        assert all(cascade is not None for cascade in pool.map(first_call, range(4)))

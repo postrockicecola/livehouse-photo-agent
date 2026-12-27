@@ -10,7 +10,7 @@ alwaysApply: false
 
 **Stack:** Python (core); FastAPI `gallery_server.py`; Celery + Redis; Next.js + Tailwind `web/`; Go ingest `cmd/ingest/`; tools `cmd/preview-extractor/`.
 
-**Config:** `configs/livehouse.yaml` (`paths.source_dir`, `model.*`, `processing.*`). JSON: `utils/json_safe` (NumPy). VLM: `PrioritizedInferenceQueue` — no unbounded parallel Ollama. Stage 3: `services/processor/stages/deep_analysis.py`, `engine/models/vlm_model.py`; keep VLM output schema stable unless migrating.
+**Config:** `configs/livehouse.yaml` (`paths.source_dir`, `model.*`, `processing.*`). JSON: `utils/json_safe` (NumPy). VLM: `PrioritizedInferenceQueue` — no unbounded parallel Ollama. Stage 3: `services/processor/stages/` (`stage3_batch.py` → `deep_analysis.py` → `stage3_inference.py`); keep VLM output schema stable unless migrating.
 
 **API / gallery:** Active dir may use `Livehouse_Archive/runtime/latest_session.json`; exports pair `Previews` + sibling `RAW/`. Keep `NEXT_PUBLIC_*` in sync with `/api/*`.
 

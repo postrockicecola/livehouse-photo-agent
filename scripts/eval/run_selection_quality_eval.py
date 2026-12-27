@@ -484,7 +484,6 @@ def retry_cloud_audit(
         )
         result = runner.run_stage3_vlm(
             max_workers=max(1, max_workers),
-            conn=None,
             enable_checkpoint=False,
         )
     finally:

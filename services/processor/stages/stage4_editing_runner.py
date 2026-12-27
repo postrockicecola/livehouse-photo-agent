@@ -15,6 +15,7 @@ from services.processor.stages.stage4_editing_prompt_builder import (
     build_stage4_editing_prompt,
     build_stage4_numeric_prompt,
 )
+from services.processor.stages.stage3_inference import inference_call_kwargs
 from utils.stage3_dimensions import STAGE3_DIM_KEYS
 
 logger = logging.getLogger(__name__)
@@ -111,20 +112,13 @@ def maybe_run_stage4_editing(
             weakest_en=weakest_en,
         )
 
-    from services.processor.stages.deep_analysis import _run_inference_full
-
     md = dict(inference_extra_metadata or {})
     md["stage4_editing"] = True
     md["num_predict"] = cfg["num_predict"]
 
     t0 = time.perf_counter()
-    response = _run_inference_full(
-        inference_client,
-        image_path,
-        prompt,
-        queue_priority,
-        log_context=log_context,
-        inference_extra_metadata=md,
+    response = inference_client.predict(
+        image_path, prompt, **inference_call_kwargs(log_context, md, priority=queue_priority)
     )
     t1 = time.perf_counter()
     if infer_acc is not None and inference_status_ok(str(response.get("status") or "")):

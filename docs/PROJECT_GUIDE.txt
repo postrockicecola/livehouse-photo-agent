@@ -158,7 +158,7 @@ A6. 架构鸟瞰
   Dispatch      tasks/ingest.py, services/scheduler/
   HTTP          gallery_server.py, api/
   Infra UI      web/app/infra/page.tsx
-  Inference     inference/（model.use_inference_layer 时可切换）
+  Inference     inference/
   Agent         services/agent/（一等能力；锐化清单 docs/AGENT_SLIM.txt）
   Eval          scripts/eval_*, quality/, data/eval/, reports/eval/
 
@@ -206,7 +206,6 @@ A8. 配置与关键环境变量
   model.max_concurrent_requests / max_inference_queue_size
   model.fallback_model_name / queue_wait_timeout_seconds
   model.agent_chat_model    Gallery 对话用文本模型（勿用纯视觉模型当 tool LLM）
-  model.use_inference_layer 切换到 inference/ 层
 
 环境（见 .env.example）：
   CELERY_BROKER_URL / CELERY_RESULT_BACKEND

@@ -1,4 +1,4 @@
-"""High-level inference client with legacy-compatible predict API."""
+"""High-level inference client: config → providers → router → prioritized queue."""
 from __future__ import annotations
 
 import logging
@@ -133,7 +133,7 @@ def inference_client_from_model_config(
     max_inference_queue_size: int,
     inference_hard_timeout_seconds: int | None = None,
 ) -> InferenceClient:
-    """Shared constructor for pipeline code paths (legacy class name or explicit inference layer)."""
+    """Shared constructor for pipeline code paths ."""
     router = build_inference_router_from_model_config(model_config)
     hard_to = inference_hard_timeout_seconds
     if hard_to is None:
@@ -167,7 +167,7 @@ def inference_client_from_model_config(
 
 
 class InferenceClient:
-    """Thin wrapper around router+queue with LivehouseVLM-like predict()."""
+    """Router + prioritized queue behind ``predict()`` / ``predict_future()``."""
 
     def __init__(
         self,
@@ -205,191 +205,40 @@ class InferenceClient:
         """Stop queue worker + metrics threads (call when the owning job is done)."""
         self._queue.shutdown()
 
-    def predict(
-        self,
-        image_path: str,
-        prompt: str,
-        retry_count: int = 0,
-        priority: int = 0,
-        trace_id: str | None = None,
-        job_id: int | None = None,
-        session_id: int | None = None,
-        photo_id: int | None = None,
-        worker_id: int | None = None,
-        provider: str | None = None,
-        model_name: str | None = None,
-        inference_extra_metadata: dict[str, Any] | None = None,
-    ) -> dict:
-        if retry_count:
-            # Retry is handled at queue/provider level; retained for call compatibility.
-            pass
-        return self._queue.submit(
-            image_path=image_path,
-            prompt=prompt,
-            priority=priority,
-            trace_id=trace_id,
-            job_id=job_id,
-            session_id=session_id,
-            photo_id=photo_id,
-            worker_id=worker_id,
-            provider=provider,
-            model_name=model_name,
-            metadata_extra=inference_extra_metadata,
-        )
+    def predict(self, image_path: str, prompt: str, **options: Any) -> dict:
+        """Run one inference and wait for it. Options: see :func:`_queue_request`."""
+        return self._queue.submit(**_queue_request(image_path, prompt, **options))
 
-    def predict_future(
-        self,
-        image_path: str,
-        prompt: str,
-        retry_count: int = 0,
-        priority: int = 0,
-        trace_id: str | None = None,
-        job_id: int | None = None,
-        session_id: int | None = None,
-        photo_id: int | None = None,
-        worker_id: int | None = None,
-        provider: str | None = None,
-        model_name: str | None = None,
-        inference_extra_metadata: dict[str, Any] | None = None,
-    ) -> Future[dict]:
-        if retry_count:
-            pass
-        return self._queue.submit_future(
-            image_path=image_path,
-            prompt=prompt,
-            priority=priority,
-            trace_id=trace_id,
-            job_id=job_id,
-            session_id=session_id,
-            photo_id=photo_id,
-            worker_id=worker_id,
-            provider=provider,
-            model_name=model_name,
-            metadata_extra=inference_extra_metadata,
-        )
+    def predict_future(self, image_path: str, prompt: str, **options: Any) -> Future[dict]:
+        """Queue one inference. Options: see :func:`_queue_request`."""
+        return self._queue.submit_future(**_queue_request(image_path, prompt, **options))
 
-    def infer_fast(
-        self,
-        image_path: str,
-        prompt: str,
-        *,
-        priority: int = 0,
-        fast_num_predict: int = 220,
-        trace_id: str | None = None,
-        job_id: int | None = None,
-        session_id: int | None = None,
-        photo_id: int | None = None,
-        worker_id: int | None = None,
-        provider: str | None = None,
-        model_name: str | None = None,
-        inference_extra_metadata: dict[str, Any] | None = None,
-    ) -> dict:
-        md = dict(inference_extra_metadata or {})
-        md["num_predict"] = int(md.get("num_predict") or fast_num_predict)
-        return self.predict(
-            image_path,
-            prompt,
-            0,
-            priority,
-            trace_id,
-            job_id,
-            session_id,
-            photo_id,
-            worker_id,
-            provider,
-            model_name,
-            md,
-        )
 
-    def infer_fast_future(
-        self,
-        image_path: str,
-        prompt: str,
-        *,
-        priority: int = 0,
-        fast_num_predict: int = 220,
-        trace_id: str | None = None,
-        job_id: int | None = None,
-        session_id: int | None = None,
-        photo_id: int | None = None,
-        worker_id: int | None = None,
-        provider: str | None = None,
-        model_name: str | None = None,
-        inference_extra_metadata: dict[str, Any] | None = None,
-    ) -> Future[dict]:
-        md = dict(inference_extra_metadata or {})
-        md["num_predict"] = int(md.get("num_predict") or fast_num_predict)
-        return self.predict_future(
-            image_path,
-            prompt,
-            0,
-            priority,
-            trace_id,
-            job_id,
-            session_id,
-            photo_id,
-            worker_id,
-            provider,
-            model_name,
-            md,
-        )
-
-    def infer_full(
-        self,
-        image_path: str,
-        prompt: str,
-        *,
-        priority: int = 0,
-        trace_id: str | None = None,
-        job_id: int | None = None,
-        session_id: int | None = None,
-        photo_id: int | None = None,
-        worker_id: int | None = None,
-        provider: str | None = None,
-        model_name: str | None = None,
-        inference_extra_metadata: dict[str, Any] | None = None,
-    ) -> dict:
-        return self.predict(
-            image_path,
-            prompt,
-            0,
-            priority,
-            trace_id,
-            job_id,
-            session_id,
-            photo_id,
-            worker_id,
-            provider,
-            model_name,
-            inference_extra_metadata,
-        )
-
-    def infer_full_future(
-        self,
-        image_path: str,
-        prompt: str,
-        *,
-        priority: int = 0,
-        trace_id: str | None = None,
-        job_id: int | None = None,
-        session_id: int | None = None,
-        photo_id: int | None = None,
-        worker_id: int | None = None,
-        provider: str | None = None,
-        model_name: str | None = None,
-        inference_extra_metadata: dict[str, Any] | None = None,
-    ) -> Future[dict]:
-        return self.predict_future(
-            image_path,
-            prompt,
-            0,
-            priority,
-            trace_id,
-            job_id,
-            session_id,
-            photo_id,
-            worker_id,
-            provider,
-            model_name,
-            inference_extra_metadata,
-        )
+def _queue_request(
+    image_path: str,
+    prompt: str,
+    *,
+    priority: int = 0,
+    trace_id: str | None = None,
+    job_id: int | None = None,
+    session_id: int | None = None,
+    photo_id: int | None = None,
+    worker_id: int | None = None,
+    provider: str | None = None,
+    model_name: str | None = None,
+    inference_extra_metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Queue arguments for one call; lower ``priority`` is served first."""
+    return {
+        "image_path": image_path,
+        "prompt": prompt,
+        "priority": priority,
+        "trace_id": trace_id,
+        "job_id": job_id,
+        "session_id": session_id,
+        "photo_id": photo_id,
+        "worker_id": worker_id,
+        "provider": provider,
+        "model_name": model_name,
+        "metadata_extra": inference_extra_metadata,
+    }

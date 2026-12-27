@@ -119,7 +119,7 @@ cp .env.example .env
 cp web/.env.example web/.env.local
 ```
 
-1. Edit `configs/livehouse.yaml` — `paths.source_dir`, `model.*`, optional `model.use_inference_layer`.
+1. Edit `configs/livehouse.yaml` — `paths.source_dir`, `model.*`.
 2. Full stack: `./start_all.sh` (or `./deploy/up.sh up --build`).
 3. Pipeline-only (no job / Infra timeline):  
    `python run_pipeline.py --config configs/livehouse.yaml --source-dir "<previews>" --no-serve`

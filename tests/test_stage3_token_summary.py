@@ -1,7 +1,5 @@
 """Stage3 cloud VLM token/cost run summary: fast+full accumulation and optional pricing."""
-from threading import Lock
-
-from services.processor.stages.deep_analysis import (
+from services.processor.stages.stage3_tokens import (
     accumulate_stage3_token_usage,
     build_stage3_token_summary,
 )
@@ -9,19 +7,18 @@ from services.processor.stages.deep_analysis import (
 
 def _tally():
     stats: dict = {}
-    lock = Lock()
     # Fast pass runs on every candidate; full only on top-k — both must be counted.
     for _ in range(3):
-        accumulate_stage3_token_usage(stats, lock, {"prompt_eval_count": 1000, "eval_count": 120}, mode="fast")
-    accumulate_stage3_token_usage(stats, lock, {"prompt_tokens": 1800, "completion_tokens": 300}, mode="full")
+        accumulate_stage3_token_usage(stats, {"prompt_eval_count": 1000, "eval_count": 120}, mode="fast")
+    accumulate_stage3_token_usage(stats, {"prompt_tokens": 1800, "completion_tokens": 300}, mode="full")
     return stats
 
 
 def test_accumulate_splits_fast_and_full_and_ignores_tokenless():
     stats = _tally()
     # Metadata without token keys / None must not create phantom calls.
-    accumulate_stage3_token_usage(stats, Lock(), {"queue_wait_sec": 1.2}, mode="fast")
-    accumulate_stage3_token_usage(stats, Lock(), None, mode="full")
+    accumulate_stage3_token_usage(stats, {"queue_wait_sec": 1.2}, mode="fast")
+    accumulate_stage3_token_usage(stats, None, mode="full")
     assert stats["stage3_calls_fast"] == 3
     assert stats["stage3_calls_full"] == 1
     assert stats["stage3_prompt_tokens_fast"] == 3000

@@ -12,7 +12,7 @@ import threading
 import calendar
 from datetime import datetime
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, TypeVar
 
 import cv2
 import numpy as np
@@ -22,6 +22,8 @@ import imagehash
 
 from engine.operators.image_processor import ImageProcessor
 from utils.config_loader import ConfigLoader
+
+T = TypeVar("T")
 
 logger = logging.getLogger(__name__)
 
@@ -52,18 +54,20 @@ def _stage2_norm(tech_score: float, fast_score: float) -> float:
 
 def _get_face_cascade() -> Optional[cv2.CascadeClassifier]:
     global _face_cascade, _face_cascade_init_attempted
-    if not _face_cascade_init_attempted:
-        _face_cascade_init_attempted = True
-        if not hasattr(cv2, "CascadeClassifier") or not hasattr(cv2, "data"):
-            logger.warning("Haar cascade unavailable; face filter disabled")
-            return None
-        path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-        cc = cv2.CascadeClassifier(path)
-        if cc.empty():
-            logger.warning("Haar cascade missing at %s; face filter disabled", path)
-        else:
-            _face_cascade = cc
-    return _face_cascade
+    # Under the lock, so no thread sees "attempted" before the cascade is loaded.
+    with _face_cascade_lock:
+        if not _face_cascade_init_attempted:
+            _face_cascade_init_attempted = True
+            if not hasattr(cv2, "CascadeClassifier") or not hasattr(cv2, "data"):
+                logger.warning("Haar cascade unavailable; face filter disabled")
+                return None
+            path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+            cc = cv2.CascadeClassifier(path)
+            if cc.empty():
+                logger.warning("Haar cascade missing at %s; face filter disabled", path)
+            else:
+                _face_cascade = cc
+        return _face_cascade
 
 
 def image_phash_int(img_bgr: np.ndarray) -> int:
@@ -86,6 +90,20 @@ def image_phash_int(img_bgr: np.ndarray) -> int:
 
 def hamming_64(a: int, b: int) -> int:
     return int((int(a) ^ int(b)).bit_count())
+
+
+def drop_near_duplicates(items: Iterable[T], phash: Callable[[T], int], *, max_hamming: int) -> List[T]:
+    """Keep the first of each pHash neighborhood, in order; items without a hash are all kept."""
+    kept: List[T] = []
+    kept_hashes: List[int] = []
+    for item in items:
+        value = phash(item)
+        if value > 0:
+            if any(hamming_64(value, k) <= max_hamming for k in kept_hashes):
+                continue
+            kept_hashes.append(value)
+        kept.append(item)
+    return kept
 
 
 def stage2_prefilter_settings(config: Mapping[str, Any]) -> Dict[str, Any]:

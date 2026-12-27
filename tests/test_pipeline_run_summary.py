@@ -20,7 +20,6 @@ def test_summary_counts_only_stage3_work(provider, processed, fallback, cache_hi
     pipe.source_dir = Path("/unused")
     pipe.trace_id = "test"
     pipe.job_id = pipe.worker_id = pipe.session_id = None
-    pipe.stats = {}
     pipe.model_provider = provider
     runner = MagicMock()
     runner.run_stage1_filter.return_value = {"total": 1625, "stage1_pass": 1619, "stage1_reject": 6}
@@ -41,7 +40,7 @@ def test_summary_counts_only_stage3_work(provider, processed, fallback, cache_hi
     assert summary["vlm_cloud_scored"] == expected
     assert summary["vlm_scored"] == processed - fallback
     assert summary["vlm_checkpoint_skipped"] == 324 - processed
-    runner.run_stage3_vlm.assert_called_once_with(max_workers=None, conn=None, enable_checkpoint=False)
+    runner.run_stage3_vlm.assert_called_once_with(max_workers=None, enable_checkpoint=False)
 
 
 def test_cli_build_forwards_score_all_images():

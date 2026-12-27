@@ -191,7 +191,6 @@ STILL TO SLIM LATER (not this pass)
 ==============================================================================
 
   Dual pipeline CLI (run_pipeline.py Mode A / Go Mode A)
-  engine/models/vlm_model.py deprecated façade
   Showcase fixture stack (web/fixtures, public/showcase) — isolate build target
   Bulk generated reports under reports/ · data/eval/_*/
   Infra Experiments UI panels (RLHF / prompt A/B) — separate from agent runtime

@@ -34,6 +34,7 @@ def _runner(src: Path) -> PipelineStageRunner:
     r.job_id = None
     r.session_id = None
     r.worker_id = 0
+    r.analysis_mode = "livehouse"
     r.file_lock = Lock()
     r._config = {"processing": {"max_workers": 1}}
     r._folders = {c: src / c for c in CATEGORIES}
@@ -143,7 +144,7 @@ def test_stage3_skips_images_with_real_scores(tmp_path: Path):
     _write_stage2_manifest(src, ["a.jpg", "b.jpg"])
     _write_audit(src, [_scored("a.jpg"), _scored("b.jpg")])
 
-    out = _runner(src).run_stage3_vlm(max_workers=1, conn=None)
+    out = _runner(src).run_stage3_vlm(max_workers=1)
     assert out["checkpoint_skipped"] == 2
     assert out["total_in"] == 0
     assert out["processed"] == 0
@@ -152,9 +153,9 @@ def test_stage3_skips_images_with_real_scores(tmp_path: Path):
 def _run_stage3_without_inference(runner: PipelineStageRunner, monkeypatch, **kwargs):
     """Enter Stage3 for its planning / checkpoint logic, then degrade out of the VLM work."""
     monkeypatch.setattr(
-        "services.processor.pipeline_stage_runner.should_run_stage3", lambda _d: False
+        PipelineStageRunner, "_apply_stage3_degrade", lambda _self, _rows, _decision: []
     )
-    return runner.run_stage3_vlm(max_workers=1, conn=None, **kwargs)
+    return runner.run_stage3_vlm(max_workers=1, **kwargs)
 
 
 def test_stage3_retries_rate_limited_image(tmp_path: Path, monkeypatch):

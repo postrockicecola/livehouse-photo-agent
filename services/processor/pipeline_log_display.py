@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Mapping
 
 from utils.config_loader import ConfigLoader
 from utils.stage3_dimensions import STAGE3_DIM_LABELS, STAGE3_DIM_ORDER
-from engine.operators.stage2_prefilter import hamming_64, phash_dedup_settings
+from engine.operators.stage2_prefilter import drop_near_duplicates, phash_dedup_settings
 
 _IMG_EXT = {".jpg", ".jpeg", ".png"}
 
@@ -262,7 +262,6 @@ def collect_photographer_summary_data(
     log_file: Path,
     weak_dim_threshold: float = 5.0,
     config: Mapping[str, Any] | None = None,
-    pipeline_stats: Mapping[str, Any] | None = None,
 ) -> Dict[str, Any]:
     n_best = _count_images(folders.get("best"))
     n_keep = _count_images(folders.get("keep"))
@@ -297,45 +296,12 @@ def collect_photographer_summary_data(
 
     sorted_entries = sorted(rankable, key=_score, reverse=True)
 
-    ps = phash_dedup_settings(config or {})
-    max_h = int(ps.get("max_hamming", 10) or 10)
+    def _phash(e: Dict[str, Any]) -> int:
+        dbg = e.get("debug_info")
+        return int((dbg.get("phash") if isinstance(dbg, dict) else 0) or 0)
 
-    unique: List[Dict[str, Any]] = []
-    seen_paths: set[str] = set()
-    kept_phashes: list[int] = []
-    for e in sorted_entries:
-        pk = str(e.get("file_name") or e.get("image") or "").strip()
-        if pk in seen_paths:
-            continue
-        dbg_raw = e.get("debug_info")
-        dbg = dbg_raw if isinstance(dbg_raw, dict) else {}
-        ph = int((dbg.get("phash") or 0) or 0)
-        if ph > 0 and kept_phashes:
-            if any(hamming_64(ph, kp) <= max_h for kp in kept_phashes):
-                continue
-        seen_paths.add(pk)
-        if ph > 0:
-            kept_phashes.append(ph)
-        unique.append(e)
-
-    roll_before = len(sorted_entries)
-    roll_after = len(unique)
-    roll_removed = roll_before - roll_after
-
-    if pipeline_stats is not None and pipeline_stats.get("topk_dedup_before") is not None:
-        topk_dedup_before = int(pipeline_stats["topk_dedup_before"])
-        topk_dedup_after = int(pipeline_stats["topk_dedup_after"])
-        topk_dedup_removed = int(pipeline_stats["topk_dedup_removed"])
-    else:
-        topk_dedup_before = roll_before
-        topk_dedup_after = roll_after
-        topk_dedup_removed = roll_removed
-        if topk_dedup_removed > topk_dedup_before:
-            logging.getLogger(__name__).warning(
-                "topk_dedup invariant violated: removed_count=%s input_count=%s",
-                topk_dedup_removed,
-                topk_dedup_before,
-            )
+    max_hamming = int(phash_dedup_settings(config or {}).get("max_hamming", 10) or 10)
+    unique = drop_near_duplicates(sorted_entries, _phash, max_hamming=max_hamming)
 
     top3 = unique[:3]
     top3_fmt = [
@@ -366,9 +332,9 @@ def collect_photographer_summary_data(
         "n_trash": n_trash,
         "top3": top3_fmt,
         "weak_patterns": weak_patterns,
-        "topk_dedup_before": topk_dedup_before,
-        "topk_dedup_after": topk_dedup_after,
-        "topk_dedup_removed": topk_dedup_removed,
+        "topk_dedup_before": len(sorted_entries),
+        "topk_dedup_after": len(unique),
+        "topk_dedup_removed": len(sorted_entries) - len(unique),
     }
 
 
@@ -379,10 +345,9 @@ def log_photographer_summary(
     log_file: Path,
     compact: bool = False,
     config: Mapping[str, Any] | None = None,
-    pipeline_stats: Mapping[str, Any] | None = None,
 ) -> None:
     data = collect_photographer_summary_data(
-        folders=folders, log_file=log_file, config=config, pipeline_stats=pipeline_stats
+        folders=folders, log_file=log_file, config=config
     )
     if compact:
         logger.info(

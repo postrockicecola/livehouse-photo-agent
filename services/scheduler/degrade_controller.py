@@ -129,9 +129,17 @@ class DegradeDecision:
     thumbnail_max_side: int
     inference_extra_metadata: dict[str, Any] = field(default_factory=dict)
 
-
-def should_run_stage3(decision: DegradeDecision) -> bool:
-    return bool(decision.run_stage3)
+    def summary(self) -> dict[str, Any]:
+        """JSON-ready view for the stage result."""
+        return {
+            "level": self.level.value,
+            "run_stage3": self.run_stage3,
+            "reasons": list(self.reasons),
+            "queue_depth": self.queue_depth,
+            "avg_latency_ms": self.avg_latency_ms,
+            "top_k_fraction": self.top_k_fraction,
+            "thumbnail_max_side": self.thumbnail_max_side,
+        }
 
 
 def _merge_inference_md(base: Mapping[str, Any], thumbnail_side: int, level: DegradeLevel) -> dict[str, Any]:
@@ -307,36 +315,10 @@ def apply_top_k_fraction(work_len: int, fraction: float) -> int:
     return max(1, int(math.ceil(work_len * f)))
 
 
-# --- Integration example (reference only; not executed) ---
-#
-# configs/livehouse.yaml::
-#
-#   processing:
-#     stage3_degrade:
-#       enabled: true
-#       thresholds:
-#         queue_soft: 8
-#         queue_hard: 24
-#         avg_latency_soft_ms: 15000
-#         avg_latency_hard_ms: 60000
-#
-# Python::
-#
-#   from services.scheduler.degrade_controller import Stage3DegradeController, should_run_stage3
-#
-#   ctl = Stage3DegradeController.from_processing_config(cfg.get("processing") or {})
-#   decision = ctl.evaluate()
-#   if not should_run_stage3(decision):
-#       defer_all_stage3_candidates(...)
-#   else:
-#       work_items = work_items[: apply_top_k_fraction(len(work_items), decision.top_k_fraction)]
-#       analyze_with_dimensions(..., inference_extra_metadata=dict(decision.inference_extra_metadata))
-
 __all__ = [
     "DegradeDecision",
     "DegradeLevel",
     "DegradeThresholds",
     "Stage3DegradeController",
     "apply_top_k_fraction",
-    "should_run_stage3",
 ]

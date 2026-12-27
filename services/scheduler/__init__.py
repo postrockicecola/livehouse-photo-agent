@@ -33,8 +33,6 @@ from utils.luma_brain import (
     get_jobs_dispatch_metadata,
 )
 
-from .stage3_scheduler import Stage3Scheduler
-
 logger = logging.getLogger(__name__)
 
 # Smoothed pressure per normalized provider key (process-local; dampens flip-flopping caps).

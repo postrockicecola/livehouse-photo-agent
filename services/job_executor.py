@@ -245,7 +245,7 @@ class JobExecutor:
                 )
                 runner.run_stage2_fast_score(max_workers=max_workers)
                 runner.run_stage3_vlm(
-                    max_workers=max_workers, conn=None, enable_checkpoint=enable_checkpoint
+                    max_workers=max_workers, enable_checkpoint=enable_checkpoint
                 )
                 with _artifact_publish_lock(source_dir):
                     lifecycle.assert_active_claim(job_id, claimed)

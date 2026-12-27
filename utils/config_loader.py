@@ -209,7 +209,6 @@ class ConfigLoader:
             and str(fallback.get("provider") or "").strip().lower() == "ollama"
         ):
             out["fallback"] = {**fallback, "endpoint": ollama_host}
-        out["use_inference_layer"] = True
         out["route_b_enabled"] = True
         return out
     

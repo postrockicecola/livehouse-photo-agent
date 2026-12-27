@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 from concurrent.futures import Future
 from pathlib import Path
-from threading import Lock
 
 import cv2
 import numpy as np
@@ -23,10 +22,8 @@ from services.processor.pipeline_image_ops import (
     merge_vlm_and_technical_scores,
 )
 from services.processor.reporting.gallery_integration import build_analysis_results
-from services.processor.stages.deep_analysis import (
-    Stage3FastFirstHooks, _stage3_cache_key, analyze_with_dimensions,
-    run_stage3_fast_first, stage3_strategy_settings,
-)
+from services.processor.stages.deep_analysis import analyze_with_dimensions, stage3_cache_key
+from services.processor.stages.stage3_batch import Stage3Batch, Stage3Task, run_stage3_fast_first
 from services.processor.stages.stage3_postprocess import calibrate_dimension_scores
 from services.result_service import _read_live_audit_rows_cached, _sort_metric, normalize_scores
 from utils.stage3_dimensions import STAGE3_DIM_KEYS
@@ -46,32 +43,26 @@ class Client:
         self.full_text = full_text if full_text is not None else json.dumps({k: 6 for k in STAGE3_DIM_KEYS})
         self.fast_calls = self.full_calls = 0
 
-    def infer_fast_future(self, *args, **kwargs):
-        self.fast_calls += 1
-        future = Future()
-        future.set_result({"status": "success", "text": '{"score":90,"verdict":"great","tags":[]}'})
-        return future
-
-    def infer_full(self, *args, **kwargs):
+    def predict(self, image_path, prompt, **kwargs):
+        if "verdict" in prompt:
+            self.fast_calls += 1
+            return {"status": "success", "text": '{"score":90,"verdict":"great","tags":[]}'}
         self.full_calls += 1
         return {"status": "success", "text": self.full_text}
 
-    def infer_full_future(self, *args, **kwargs):
+    def predict_future(self, *args, **kwargs):
         future = Future()
-        future.set_result(self.infer_full())
+        future.set_result(self.predict(*args, **kwargs))
         return future
 
 
 def run(client, cfg, image, cache=None):
     rows = []
-    stats = {"processed": 0, "vlm_fallback": 0}
-    hooks = Stage3FastFirstHooks(
-        append_audit_line=lambda _, row: rows.append(row), progress_lock=Lock(), stats=stats,
-        trace_id=None, job_id=None, session_id=None, photo_id=None, worker_id=None,
-        model_provider="mock", model_name="mock",
+    batch = Stage3Batch(
+        client=client, config=cfg, append_audit_line=lambda _, row: rows.append(row),
+        log_context={"provider": "mock", "model": "mock"}, cache=cache,
     )
-    tasks = [(1, 1, image.name, str(image), 100.0, {"blur_type": None}, 0, cache)]
-    run_stage3_fast_first(client, cfg, tasks, 1, stage3_strategy_settings(cfg), hooks)
+    run_stage3_fast_first(batch, [Stage3Task(1, 1, image.name, str(image), 100.0, {"blur_type": None})])
     assert len(rows) == 1
     return rows[0]
 
@@ -157,11 +148,11 @@ def test_scoring_config_and_mode_invalidate_cache(tmp_path, section):
     image = tmp_path / "a.jpg"
     image.write_bytes(b"image")
     cfg = config()
-    key = _stage3_cache_key(cfg, str(image), None, {}, mode="fast_first")
+    key = stage3_cache_key(cfg, str(image), {}, mode="fast_first")
     cfg.setdefault(section, {})["test_change"] = True
-    assert key != _stage3_cache_key(cfg, str(image), None, {}, mode="fast_first")
-    assert key != _stage3_cache_key(config(), str(image), None, {}, mode="full")
-    assert key != _stage3_cache_key(config(), str(image), None, {"noise_sigma": 20}, mode="fast_first")
+    assert key != stage3_cache_key(cfg, str(image), {}, mode="fast_first")
+    assert key != stage3_cache_key(config(), str(image), {}, mode="full")
+    assert key != stage3_cache_key(config(), str(image), {"noise_sigma": 20}, mode="fast_first")
 
 
 def test_cache_persistence_lru_and_invalid_results(tmp_path):

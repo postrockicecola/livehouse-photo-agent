@@ -3,14 +3,8 @@
 Production stacks ``PrioritizedInferenceQueue`` + :class:`InferenceRouter` /
 :class:`RoundRobinInferenceRouter` over providers (see :mod:`inference.providers`).
 
-- **Recommended:** :func:`inference.client.inference_client_from_model_config` or
-  :class:`inference.client.InferenceClient` with an explicit router.
-- **Legacy name:** :class:`engine.models.vlm_model.LivehouseVLM` — thin wrapper
-  around the same client when ``model.use_inference_layer`` is false; prefer new imports.
-
-YAML flag ``model.use_inference_layer`` only chooses whether the pipeline constructs
-:class:`~inference.client.InferenceClient` directly or via the ``LivehouseVLM`` alias;
-both paths share router/queue/provider code from this package.
+Build a client with :func:`inference.client.inference_client_from_model_config`, or an
+:class:`inference.client.InferenceClient` with an explicit router.
 """
 
 from inference.providers import registry as _providers_registry  # noqa: F401  # register built-in ProviderSpecs
