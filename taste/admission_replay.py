@@ -34,7 +34,7 @@ def _stage2_row(path: str) -> dict:
 
     from engine.operators.image_processor import ImageProcessor
     from engine.operators.stage2_prefilter import assess_stage2_per_image
-    from services import jpeg_exif_orientation
+    from utils import jpeg_exif_orientation
     from services.processor.pipeline_image_ops import assess_stage1_opencv, passes_stage2_thresholds
     from utils.config_loader import ConfigLoader
 
