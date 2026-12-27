@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from utils import luma_brain
+from utils.luma_brain import db
 
 
 def _schema(conn: sqlite3.Connection) -> tuple[dict[str, list[tuple]], set[str]]:
@@ -31,9 +31,9 @@ def test_migrations_are_noops_on_a_db_created_from_the_sql_file() -> None:
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     try:
-        conn.executescript(luma_brain._SCHEMA_SQL.read_text(encoding="utf-8"))
+        conn.executescript(db._SCHEMA_SQL.read_text(encoding="utf-8"))
         before = _schema(conn)
-        for migrate in luma_brain._MIGRATIONS:
+        for migrate in db._MIGRATIONS:
             migrate(conn)
         conn.commit()
         after = _schema(conn)

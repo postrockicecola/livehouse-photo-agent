@@ -13,28 +13,17 @@ import re
 
 from services.agent.skills.artifacts import WriteArtifactSkill
 from services.agent.skills.base import Skill, SkillRegistry, SkillResult
-from services.agent.skills.database import SQLiteQuerySkill
 
 __all__ = [
     "Skill",
     "SkillRegistry",
     "SkillResult",
-    "SQLiteQuerySkill",
     "WriteArtifactSkill",
-    "default_registry",
     "agent_workspace_root",
     "safe_session_id",
 ]
 
 _SAFE_SESSION = re.compile(r"[^A-Za-z0-9._-]+")
-
-
-def default_registry(*, db_path: str | None = None) -> SkillRegistry:
-    """A registry pre-loaded with optional built-in skills (read-only DB)."""
-    reg = SkillRegistry()
-    if db_path:
-        reg.register(SQLiteQuerySkill(db_path))
-    return reg
 
 
 def agent_workspace_root() -> str:

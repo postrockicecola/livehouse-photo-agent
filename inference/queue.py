@@ -7,9 +7,7 @@ implements :meth:`~inference.providers.base.InferenceProvider.generate_batch`). 
 behavior: one shared queue + ``max_concurrent_requests`` / ``max_inference_queue_size``).
 
 Workers run synchronous HTTP ``provider.generate`` / ``generate_batch`` on daemon threads; this keeps the
-pipeline ThreadPoolExecutor responsive while bounding parallel Ollama calls. Callers in async
-code can use ``InferenceClient.predict_async`` (asyncio.to_thread) instead of rewriting
-providers with aiohttp.
+pipeline ThreadPoolExecutor responsive while bounding parallel Ollama calls.
 """
 from __future__ import annotations
 

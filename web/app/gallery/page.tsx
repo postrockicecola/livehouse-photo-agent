@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GalleryEmptyState } from "@/components/GalleryEmptyState";
 import { StudioAppNav } from "@/components/studio/StudioAppNav";

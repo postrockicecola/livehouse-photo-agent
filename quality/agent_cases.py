@@ -29,10 +29,6 @@ _CASE_TAGS = frozenset(
 )
 
 
-def agent_eval_root() -> Path:
-    return _REPO / "data" / "eval" / "agent"
-
-
 def session_dir(session: str = "smoke") -> Path:
     return _SESSIONS / (session or "smoke")
 

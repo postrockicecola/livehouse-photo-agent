@@ -1,11 +1,7 @@
 import type { GalleryItem } from "@/components/types";
-import { filmSourcePathQuotedForItem } from "@/lib/defaultFilmExport";
 
 /** Homepage masonry default look (on-demand ``/api/lab/film-render``, disk-cached server-side). */
 export const GALLERY_HOME_FILM_VARIANT = "film_default" as const;
-
-/** 首页胶片缩略图（略小于 Lab，减轻 ``film-render`` 算力）。 */
-export const GALLERY_FILM_THUMB_MAX_SIDE = 720;
 
 export const GALLERY_PLAIN_THUMB_MAX_SIDE = 900;
 
@@ -58,19 +54,4 @@ export function buildGalleryPlainImageUrl(
   const rot = rotateQuery(Number(item.rotate_degrees ?? 0));
   const autoOrient = item.orientation ? "&auto_orient=0" : "";
   return `${apiBase}/image?path=${path}&max_side=${maxSide}${rot}${autoOrient}&display_v=5`;
-}
-
-/** Cinestill ``film-render``（需显影源路径；无路径时返回 null，由调用方用原图）。 */
-export function buildGalleryCinestillRenderUrl(
-  apiBase: string,
-  item: GalleryItem,
-  options?: { maxSide?: number; variant?: string },
-): string | null {
-  const maxSide = options?.maxSide ?? GALLERY_FILM_THUMB_MAX_SIDE;
-  const variant = options?.variant ?? GALLERY_HOME_FILM_VARIANT;
-  const pq = filmSourcePathQuotedForItem(item);
-  if (!pq) return null;
-  const path = filmPathQueryValue(pq);
-  const rot = rotateQuery(Number(item.rotate_degrees ?? 0));
-  return `${apiBase}/api/lab/film-render?path=${path}&variant=${encodeURIComponent(variant)}&max_side=${maxSide}${rot}`;
 }

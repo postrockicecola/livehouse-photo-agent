@@ -51,20 +51,6 @@ export const CURATION_REJECT_REASONS = [
   "distracting",
 ] as const;
 
-export const CURATION_REJECT_REASON_LABELS: Record<CurationRejectReason, string> = {
-  blur_bad: "模糊",
-  subject_bad: "主体差",
-  light_bad: "光影差",
-  composition_bad: "构图差",
-  duplicate: "重复",
-  emotion_weak: "情绪弱",
-  timing_bad: "时机不对",
-  obstructed: "遮挡",
-  background_bad: "背景乱",
-  exposure_bad: "曝光翻车",
-  distracting: "干扰元素",
-};
-
 export type CurationLikeReason = (typeof CURATION_LIKE_REASONS)[number];
 export type CurationRejectReason = (typeof CURATION_REJECT_REASONS)[number];
 
@@ -230,18 +216,6 @@ export async function saveGalleryCuration(
   if (!res.ok) {
     const t = await res.text();
     throw new Error(t || `保存选图状态失败 HTTP ${res.status}`);
-  }
-  return res.json() as Promise<GalleryCurationGetResponse>;
-}
-
-export async function clearGalleryCuration(apiBase: string): Promise<GalleryCurationGetResponse> {
-  const res = await fetch(`${apiBase}/api/gallery/curation`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ clear: true }),
-  });
-  if (!res.ok) {
-    throw new Error(`清除选图状态失败 HTTP ${res.status}`);
   }
   return res.json() as Promise<GalleryCurationGetResponse>;
 }

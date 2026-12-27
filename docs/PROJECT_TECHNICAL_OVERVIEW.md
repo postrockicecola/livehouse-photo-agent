@@ -287,7 +287,7 @@ tasks.run_job
 - `services/job_executor.py`
 - `services/job_lifecycle.py`
 - `infra/worker_manager.py`
-- `utils/luma_brain.py`
+- `utils/luma_brain/`
 
 ### 6.3 Claim 与幂等
 

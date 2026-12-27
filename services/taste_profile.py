@@ -4,7 +4,7 @@ Learn a session taste vector from user selections (Stage3 dimensions) and re-ran
 v1: contrastive mean-dim weights (liked vs rest) — no model fine-tuning.
 v2 hook: ``few_shot_prompt_block`` for Stage3 re-score jobs (stored exemplars).
 Pairwise burst picks: ``services.pairwise_preferences`` (``pairwise_edge_records``, win/loss aggregates)
-for Bradley–Terry or ``apply_pairwise_boost_to_metric`` on top of ``personalized_sort_metric``.
+for Bradley–Terry.
 """
 from __future__ import annotations
 

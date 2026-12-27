@@ -6,7 +6,7 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from services.film_render_service import FILM_VARIANT_IDS
+from services.film_presets import FILM_VARIANT_IDS
 
 # Sentinel for export/API when resolving from persisted session (not passed to op_kernel).
 FILM_VARIANT_SESSION_VIBE = "session_vibe"

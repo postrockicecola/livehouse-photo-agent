@@ -100,22 +100,6 @@ def specialist_allows(specialist: str, tool: str) -> bool:
     return str(tool or "") in allowed
 
 
-def filter_tool_specs(specs: list[dict[str, Any]], specialist: str) -> list[dict[str, Any]]:
-    """Keep OpenAI-shaped ``tools`` entries that the specialist may call."""
-    allowed = specialist_tool_names(specialist)
-    if allowed is None:
-        return list(specs or [])
-    out: list[dict[str, Any]] = []
-    for spec in specs or []:
-        if not isinstance(spec, dict):
-            continue
-        fn = spec.get("function") if isinstance(spec.get("function"), dict) else spec
-        name = str((fn or {}).get("name") or "").strip()
-        if name and name in allowed:
-            out.append(spec)
-    return out
-
-
 def assign_specialist(
     user_text: str,
     *,

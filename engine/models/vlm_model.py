@@ -104,10 +104,6 @@ class LivehouseVLM:
 
         verify_ollama_connection(self._ollama_urls, self.model_name)
 
-    @property
-    def _infer(self):  # noqa: ANN201 — compat with legacy ``self._infer`` queue handle
-        return self._client._queue
-
     def shutdown(self) -> None:
         self._client.shutdown()
 

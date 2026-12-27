@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageEnhance
 
-from services.jpeg_exif_orientation import open_display_ready_image, read_exif_orientation_tag_for_file
+from utils.jpeg_exif_orientation import open_display_ready_image, read_exif_orientation_tag_for_file
 
 read_exif_orientation_tag = read_exif_orientation_tag_for_file
 

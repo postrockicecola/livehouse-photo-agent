@@ -1,7 +1,6 @@
 """High-level inference client with legacy-compatible predict API."""
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 from concurrent.futures import Future
@@ -384,38 +383,6 @@ class InferenceClient:
             image_path,
             prompt,
             0,
-            priority,
-            trace_id,
-            job_id,
-            session_id,
-            photo_id,
-            worker_id,
-            provider,
-            model_name,
-            inference_extra_metadata,
-        )
-
-    async def predict_async(
-        self,
-        image_path: str,
-        prompt: str,
-        retry_count: int = 0,
-        priority: int = 0,
-        trace_id: str | None = None,
-        job_id: int | None = None,
-        session_id: int | None = None,
-        photo_id: int | None = None,
-        worker_id: int | None = None,
-        provider: str | None = None,
-        model_name: str | None = None,
-        inference_extra_metadata: dict[str, Any] | None = None,
-    ) -> dict:
-        """Same as :meth:`predict` but yields the event loop while waiting on backpressure / inference."""
-        return await asyncio.to_thread(
-            self.predict,
-            image_path,
-            prompt,
-            retry_count,
             priority,
             trace_id,
             job_id,

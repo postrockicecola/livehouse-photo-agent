@@ -28,10 +28,6 @@ def register_provider_spec(spec: ProviderSpec) -> None:
     _SPECS[spec.id] = spec
 
 
-def get_provider_spec(provider_id: str) -> ProviderSpec | None:
-    return _SPECS.get(provider_id)
-
-
 def all_provider_specs() -> tuple[ProviderSpec, ...]:
     return tuple(sorted(_SPECS.values(), key=lambda s: s.id))
 

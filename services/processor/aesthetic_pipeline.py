@@ -10,7 +10,6 @@ inside the stage runner).
 ``PipelineStageRunner`` → inference → artifacts.
 """
 import logging
-import shutil
 import time
 from pathlib import Path
 from threading import Lock
@@ -261,53 +260,6 @@ class AestheticPipeline:
                 "folder_galleries": [],
                 "launch_scripts": [],
             },
-        }
-
-    def export_selected_images(self, category, image_names, export_folder=None):
-        """Export selected images to a folder (used by gallery integrations)."""
-        from datetime import datetime
-
-        if category not in self.folders:
-            return {"success": False, "error": f"Invalid category: {category}"}
-
-        if not image_names:
-            return {"success": False, "error": "No images specified"}
-
-        if export_folder is None:
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            export_folder = self.source_dir / "exported_images" / f"export_{timestamp}"
-        else:
-            export_folder = Path(export_folder)
-
-        export_folder.mkdir(parents=True, exist_ok=True)
-
-        source_dir = self.folders[category]
-        success_count = 0
-        errors = []
-
-        for image_name in image_names:
-            try:
-                source_path = source_dir / image_name
-
-                if source_path.exists() and source_path.is_file():
-                    dest_path = export_folder / image_name
-                    shutil.copy2(source_path, dest_path)
-                    success_count += 1
-                    logger.info("   ✅ 已导出: %s", image_name)
-                else:
-                    error_msg = f"{image_name}: 文件不存在"
-                    errors.append(error_msg)
-                    logger.warning("   ⚠️ %s", error_msg)
-            except Exception as e:
-                error_msg = f"{image_name}: {str(e)}"
-                errors.append(error_msg)
-                logger.error("   ❌ %s", error_msg)
-
-        return {
-            "success": success_count > 0,
-            "count": success_count,
-            "path": str(export_folder),
-            "errors": errors if errors else None,
         }
 
 

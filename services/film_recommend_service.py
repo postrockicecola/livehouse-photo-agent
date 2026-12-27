@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from services.film_render_service import FILM_VARIANT_IDS
+from services.film_presets import FILM_VARIANT_IDS
 from services.vibe_film_policy import FilmVibeDecision, _KEYWORDS, _VIBE_RULES, _DEFAULT_VARIANT
 
 _TOKEN_SPLIT = re.compile(r"[\s,;/|]+")
@@ -86,10 +86,6 @@ def recommend_film_for_row(
 
     if scored:
         best_score, variant_id, label_zh, reason_tpl, tag = scored[0]
-        alts = [
-            {"variant": v, "label_zh": lab, "reason": f"{why}（次选）"}
-            for _, v, lab, why, _t in scored[1:3]
-        ]
         file_name = str(row.get("file") or "").strip() or "这张"
         reason_zh = (
             f"根据「{file_name}」的标签/说明匹配到{reason_tpl}"

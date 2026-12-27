@@ -145,17 +145,6 @@ class InfraProvidersResponse(BaseModel):
     providers: list[InfraProviderItem]
 
 
-class InfraMetricsJobs(BaseModel):
-    total: int
-    runnable: int
-    active: int
-    by_status: dict[str, int] = Field(default_factory=dict)
-
-
-class InfraMetricsWorkers(BaseModel):
-    by_status: dict[str, int] = Field(default_factory=dict)
-
-
 class InfraMetricsResponse(BaseModel):
     jobs: dict[str, Any]
     queue_backlog: dict[str, Any]
@@ -463,16 +452,6 @@ def _build_stage_job_graph(job: dict[str, Any], items: list[dict[str, Any]], *, 
     }
 
 
-def _parse_json_obj(raw: Any) -> dict[str, Any]:
-    if not raw:
-        return {}
-    try:
-        val = json.loads(raw) if isinstance(raw, str) else raw
-    except (json.JSONDecodeError, TypeError):
-        return {}
-    return val if isinstance(val, dict) else {}
-
-
 def _build_infra_job_timeline(conn: Any, *, job_id: int) -> dict[str, Any] | None:
     """
     Load job, events, model runs, optional worker, artifacts; build sorted ``spans`` + ``time_window``.
@@ -651,7 +630,6 @@ def _build_infra_job_timeline(conn: Any, *, job_id: int) -> dict[str, Any] | Non
             mod_a = att.get("model_name") or ""
             ok_a = att.get("ok")
             lat_a = att.get("latency_ms")
-            et_a = att.get("error_type")
             st_a = "ok" if ok_a else "fail"
             label_a = f"Infer #{seq} · {role} · {st_a} · {prov_a}/{mod_a}"
             spans_pre.append(
@@ -982,9 +960,9 @@ def infra_worker_pools():
     Logical **executor pools**: remaining admission slots per routing class (``workers.capacity`` minus live
     pipeline-active ``jobs`` on ONLINE workers), plus SSOT worker rows grouped by ``workers.worker_type``.
     Operators set ``LIVEHOUSE_EXECUTOR_CLASS`` on Celery workers; jobs derive a required pool from job type /
-    stage (see ``services.worker_pools`` module doc).
+    stage (see ``utils.worker_pools`` module doc).
     """
-    from services.worker_pools import JOB_ROUTING_EXECUTOR_CLASSES, KNOWN_EXECUTOR_CLASSES
+    from utils.worker_pools import JOB_ROUTING_EXECUTOR_CLASSES, KNOWN_EXECUTOR_CLASSES
     from utils.luma_brain import executor_pool_headroom_for_dispatch
 
     conn = _with_conn()

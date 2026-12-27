@@ -15,10 +15,6 @@ from scripts.eval.prompt_ab import (
     require_split,
     score_predictions_on_split,
 )
-from services.processor.stages.stage3_prompt_builder import (
-    build_stage3_defect_head_prompt,
-    build_stage3_prompt,
-)
 
 _DATASET = Path(__file__).resolve().parents[1] / "data" / "eval" / "selection_v1"
 
@@ -159,15 +155,6 @@ def test_semantic_gate_is_diagnostic_when_not_enforced() -> None:
     config["thresholds"]["enforce_semantic_gate"] = True
     enforced = _threshold_failures(report, config, mode="gated_full_vlm")
     assert any(row.get("metric") == "semantic_gate.recall" for row in enforced)
-
-
-def test_defect_head_has_no_eight_dim_rubric() -> None:
-    head = build_stage3_defect_head_prompt()
-    full = build_stage3_prompt(blur_eff=None, stage1_features=None)
-    assert "focus_sharpness" not in head
-    assert "is_present" in head
-    assert "focus_sharpness" in full
-    assert len(head) < len(full) / 3
 
 
 @pytest.mark.skipif(

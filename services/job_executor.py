@@ -3,7 +3,7 @@ Orchestrates ``tasks.run_job``: worker handshake, claim, path resolution, pipeli
 
 **Recommended main path (execution core):** ``ingest → seed jobs → tasks.run_job(job_id) → *JobExecutor* →
 :class:`~services.processor.pipeline_stage_runner.PipelineStageRunner` → inference →
-artifacts (:mod:`services.job_artifacts`, ``analysis_results.json``, ``job_events``).
+artifacts (:mod:`utils.job_artifacts`, ``analysis_results.json``, ``job_events``).
 
 Celery is a stateless trigger; SSOT is ``jobs`` + ``job_events``. Do not add parallel executor
 entrypoints without updating this contract.
@@ -27,14 +27,13 @@ from celery.utils.log import get_task_logger
 from infra.otel_bootstrap import set_current_span_attributes
 from infra.worker_manager import WorkerManager, long_task_heartbeat
 from services.gallery_film_prewarm import enqueue_gallery_cinestill_prewarm
-from services.job_artifacts import (
+from utils.job_artifacts import (
     build_executor_success_base,
     build_success_artifact_event_payload,
 )
 from services.job_errors import classify_exception
 from services.job_lifecycle import JobLifecycle
 from services.job_payload import parse_job_payload
-from services.pipeline_stages import STAGE_JOB_TYPE
 from services.processor.pipeline_stage_runner import (
     PipelineStageRunner,
     finalize_session_if_needed,
@@ -187,21 +186,6 @@ class JobExecutor:
                 "livehouse.provider": provider,
             }
         )
-
-        if job_type == STAGE_JOB_TYPE:
-            return self._run_pipeline_stage_job(
-                conn,
-                wm=wm,
-                lifecycle=lifecycle,
-                job_id=job_id,
-                worker_id=worker_id,
-                claimed=claimed,
-                run_started_ms=run_started_ms,
-                trace_id=trace_id,
-                provider=provider,
-                model_name=model_name,
-                payload=payload,
-            )
 
         source_dir, pipeline_session_id = self._resolve_source_dir(
             conn, job_id=job_id, job_type=job_type, session_id=session_id, payload=payload
@@ -381,292 +365,6 @@ class JobExecutor:
                 claimed=claimed,
             )
             raise
-
-    def _run_pipeline_stage_job(
-        self,
-        conn: Any,
-        *,
-        wm: Any,
-        lifecycle: JobLifecycle,
-        job_id: int,
-        worker_id: int,
-        claimed: dict[str, Any],
-        run_started_ms: int,
-        trace_id: str,
-        provider: str,
-        model_name: str,
-        payload: dict[str, Any],
-    ) -> dict[str, Any]:
-        """
-        ``PIPELINE_STAGE``: per-stage lifecycle, timings, and real pipeline work via
-        :class:`services.processor.pipeline_stage_runner.PipelineStageRunner`.
-        """
-        stage_name = str(claimed.get("stage_name") or "").strip()
-        session_id = claimed.get("session_id")
-        source_dir = str(payload.get("source_dir") or "").strip()
-        if not source_dir:
-            raise ValueError(f"PIPELINE_STAGE job {job_id}: missing payload.source_dir")
-        src_path = Path(source_dir)
-        if not src_path.is_dir():
-            raise FileNotFoundError(
-                f"PIPELINE_STAGE job {job_id}: source_dir is not a directory: {source_dir!r}"
-            )
-        config_path = str(
-            payload.get("config_path")
-            or os.getenv("LIVEHOUSE_CONFIG", "configs/livehouse.yaml")
-        )
-        max_workers = payload.get("max_workers")
-        if max_workers is not None:
-            try:
-                max_workers = int(max_workers)
-            except (TypeError, ValueError):
-                max_workers = None
-        try:
-            t0 = time.perf_counter()
-            lifecycle.start_pipeline_preprocessing(
-                job_id,
-                worker_id=worker_id,
-                session_id=session_id,
-                trace_id=trace_id,
-                job_type=STAGE_JOB_TYPE,
-                **JobLifecycle.claim_fence_kwargs(claimed),
-            )
-            t1 = time.perf_counter()
-            lifecycle.start_pipeline_inferencing(
-                job_id,
-                source_dir=source_dir,
-                trace_id=trace_id,
-                job_type=STAGE_JOB_TYPE,
-                **JobLifecycle.claim_fence_kwargs(claimed),
-            )
-            t2 = time.perf_counter()
-            runner = PipelineStageRunner(
-                config_path=config_path,
-                source_dir=source_dir,
-                trace_id=trace_id,
-                job_id=job_id,
-                worker_id=worker_id,
-                session_id=int(session_id) if session_id is not None else None,
-                score_all_images=bool(payload.get("score_all_images", False)),
-                analysis_mode=str(payload.get("analysis_mode") or "livehouse"),
-            )
-
-            stage_result: dict[str, Any] = {}
-            inference_wall = 0
-            artifact_paths: dict[str, Any] | None = None
-
-            with closing(runner):
-                if stage_name == "PREPARE_INPUT":
-                    stage_result = runner.run_prepare_input()
-                elif stage_name == "STAGE1_FILTER":
-                    enable_ckpt = bool(payload.get("enable_checkpoint", True))
-                    stage_result = runner.run_stage1_filter(
-                        max_workers=max_workers, enable_checkpoint=enable_ckpt
-                    )
-                    inference_wall = int(stage_result.get("inference_wall_ms") or 0)
-                elif stage_name == "STAGE2_FAST_SCORE":
-                    stage_result = runner.run_stage2_fast_score(max_workers=max_workers)
-                    inference_wall = int(stage_result.get("inference_wall_ms") or 0)
-                elif stage_name == "STAGE3_VLM":
-                    enable_ckpt = bool(payload.get("enable_checkpoint", True))
-                    stage_result = runner.run_stage3_vlm(
-                        max_workers=max_workers, conn=conn, enable_checkpoint=enable_ckpt
-                    )
-                    inference_wall = int(stage_result.get("inference_wall_ms") or 0)
-                elif stage_name == "WRITE_ARTIFACT":
-                    with _artifact_publish_lock(source_dir):
-                        lifecycle.assert_active_claim(job_id, claimed)
-                        stage_result = runner.run_write_artifact()
-                        lifecycle.assert_active_claim(job_id, claimed)
-                    inference_wall = int(float(stage_result.get("writing_wall_seconds") or 0.0) * 1000.0)
-                    ap = stage_result.get("artifact_paths") or {}
-                    artifact_paths = ap if isinstance(ap, dict) else None
-                elif stage_name == "FINALIZE":
-                    lifecycle.assert_active_claim(job_id, claimed)
-                    finalize_session_if_needed(conn, int(session_id) if session_id is not None else None)
-                    stage_result = {"session_id": session_id}
-                else:
-                    raise ValueError(f"PIPELINE_STAGE job {job_id}: unsupported stage_name {stage_name!r}")
-
-            t3 = time.perf_counter()
-            lifecycle.update_status(
-                job_id,
-                to_status="POSTPROCESSING",
-                message=f"stage {stage_name} postprocess complete",
-                payload={
-                    "stage_name": stage_name,
-                    "trace_id": trace_id,
-                    "stage_summary": stage_result,
-                },
-                **JobLifecycle.claim_fence_kwargs(claimed),
-            )
-            t4 = time.perf_counter()
-            preprocess_ms = max(0, int((t1 - t0) * 1000))
-            inference_ms = inference_wall if inference_wall > 0 else max(0, int((t3 - t2) * 1000))
-            postprocess_ms = max(0, int((t4 - t3) * 1000))
-            total_latency_ms = max(0, int(time.time() * 1000) - run_started_ms)
-            generated_at = int(time.time())
-            exec_mode = payload.get("execution_mode") or "staged_pipeline"
-            succeed_base: dict[str, Any] = build_executor_success_base(
-                worker_id=worker_id,
-                session_id=session_id,
-                source_dir=source_dir,
-                trace_id=trace_id,
-                job_type=STAGE_JOB_TYPE,
-                stage_name=stage_name,
-                execution_mode=exec_mode,
-                config_path=config_path,
-                stage_output=stage_result,
-            )
-
-            ap = artifact_paths if artifact_paths else None
-            if artifact_paths:
-                succeed_payload = build_success_artifact_event_payload(
-                    base=dict(succeed_base),
-                    analysis_results_path=ap.get("analysis_results") if ap else None,
-                    preview_html_path=ap.get("preview_html") if ap else None,
-                    folder_galleries=list(ap.get("folder_galleries") or []),
-                    launch_scripts=list(ap.get("launch_scripts") or []),
-                    generated_at=generated_at,
-                )
-            elif stage_name == "WRITE_ARTIFACT":
-                succeed_payload = {**succeed_base, "artifacts": [], "warn": "artifact_paths_missing"}
-            else:
-                succeed_payload = succeed_base
-
-            lifecycle.succeed(
-                job_id,
-                total_latency_ms=total_latency_ms,
-                preprocess_ms=preprocess_ms,
-                inference_ms=inference_ms,
-                postprocess_ms=postprocess_ms,
-                payload=succeed_payload,
-                **JobLifecycle.claim_fence_kwargs(claimed),
-            )
-            prewarm_task_id = None
-            if stage_name == "WRITE_ARTIFACT" and ap:
-                try:
-                    from services.embedding_service import maybe_index_session_after_analyze
-
-                    maybe_index_session_after_analyze(
-                        conn, int(session_id) if session_id is not None else None
-                    )
-                except Exception:
-                    logger.debug("embed index-on-analyze (staged) skipped", exc_info=True)
-                prewarm_task_id = enqueue_gallery_cinestill_prewarm(
-                    force=True,
-                    analysis_results_path=ap.get("analysis_results"),
-                    source_dir=source_dir,
-                )
-            self._dispatch_next_pipeline_stage(conn, job_id)
-            wm.heartbeat(inflight=count_active_jobs_for_worker(conn, worker_id), status="ONLINE")
-            logger.info(
-                "pipeline stage succeeded",
-                extra=make_log_extra(
-                    trace_id=trace_id,
-                    job_id=job_id,
-                    session_id=session_id,
-                    worker_id=worker_id,
-                    provider=provider,
-                    model=model_name,
-                    status="SUCCEEDED",
-                    latency_ms=total_latency_ms,
-                    job_type=STAGE_JOB_TYPE,
-                    namespace=claimed.get("namespace"),
-                    project_key=claimed.get("project_key"),
-                ),
-            )
-            return {
-                "ok": True,
-                "job_id": job_id,
-                "worker_id": worker_id,
-                "status": "SUCCEEDED",
-                "session_id": session_id,
-                "source_dir": source_dir,
-                "total_latency_ms": total_latency_ms,
-                "job_type": STAGE_JOB_TYPE,
-                "stage_name": stage_name,
-                "gallery_film_prewarm_task_id": prewarm_task_id,
-                "stage_output_summary": stage_result,
-            }
-        except ClaimFenceError as fence_exc:
-            logger.warning(
-                "pipeline stage terminal write fenced (stale claim)",
-                extra=make_log_extra(
-                    job_id=job_id,
-                    worker_id=worker_id,
-                    trace_id=trace_id,
-                    error=str(fence_exc),
-                ),
-            )
-            return {
-                "ok": False,
-                "claimed": True,
-                "fenced": True,
-                "job_id": job_id,
-                "worker_id": worker_id,
-                "message": str(fence_exc),
-            }
-        except Exception as exc:
-            self._record_pipeline_failure(
-                wm=wm,
-                conn=conn,
-                lifecycle=lifecycle,
-                job_id=job_id,
-                worker_id=worker_id,
-                session_id=session_id,
-                trace_id=trace_id,
-                provider=provider,
-                model_name=model_name,
-                job_type=STAGE_JOB_TYPE,
-                run_started_ms=run_started_ms,
-                exc=exc,
-                namespace=claimed.get("namespace"),
-                project_key=claimed.get("project_key"),
-                claimed=claimed,
-            )
-            raise
-
-    @staticmethod
-    def _dispatch_next_pipeline_stage(conn: Any, completed_job_id: int) -> None:
-        row = conn.execute(
-            """
-            SELECT id FROM jobs
-            WHERE depends_on_job_id = ?
-              AND status = 'QUEUED'
-              AND job_type = ?
-            ORDER BY COALESCE(stage_order, 0) ASC, id ASC
-            LIMIT 1
-            """,
-            (completed_job_id, STAGE_JOB_TYPE),
-        ).fetchone()
-        if row is None:
-            return
-        next_id = int(row["id"])
-        try:
-            from services.job_dispatch import send_run_jobs_for_ids
-            from utils.luma_brain import cluster_headroom_for_dispatch
-
-            h = cluster_headroom_for_dispatch(conn)
-            out = send_run_jobs_for_ids(conn, [next_id])
-            logger.info(
-                "pipeline stage: dispatch next run_job",
-                extra=make_log_extra(
-                    event="chained_run_job_dispatch",
-                    next_job_id=next_id,
-                    completed_job_id=completed_job_id,
-                    chain_policy="plan_dispatch",
-                    cluster_headroom=h,
-                    dispatched=out.get("dispatched"),
-                    plan=out.get("plan"),
-                ),
-            )
-        except Exception as exc:
-            logger.warning(
-                "failed to enqueue next PIPELINE_STAGE",
-                exc_info=exc,
-                extra=make_log_extra(job_id=next_id, completed_job_id=completed_job_id),
-            )
 
     def _resolve_source_dir(
         self,

@@ -129,11 +129,6 @@ class EmbeddingService:
             return None
 
     @classmethod
-    def embed_batch(cls, image_paths: list[str | Path]) -> list[np.ndarray | None]:
-        """Embed a list of images.  Returns one entry per input (None on failure)."""
-        return [cls.embed_image(p) for p in image_paths]
-
-    @classmethod
     def embed_text(cls, text: str) -> np.ndarray | None:
         """Encode *text* to a 512-D L2-normalised float32 CLIP embedding (same space as images)."""
         if not cls._load():

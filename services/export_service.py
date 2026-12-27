@@ -17,12 +17,12 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from services.edit_adjustments import EditAdjustments
+from services.film_presets import FILM_VARIANT_IDS
 from services.film_render_service import (
     AUTOMATED_VARIANT_ID,
     EXPORT_DIR_GRADED_FROM_RAW,
     EXPORT_DIR_JPEG,
     EXPORT_DIR_RAW_COPY,
-    FILM_VARIANT_IDS,
     is_raw_path,
     path_allowed_for_film_render,
     render_film_to_cache,

@@ -16,7 +16,7 @@ import time
 import uuid
 from concurrent import futures as concurrent_futures
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from services.agent.conversation import ChatFn
 
@@ -232,15 +232,6 @@ def default_scheduler() -> AgentInferScheduler:
         if _DEFAULT is None:
             _DEFAULT = AgentInferScheduler.from_env()
         return _DEFAULT
-
-
-def reset_default_scheduler() -> None:
-    """Test helper: drop the process singleton."""
-    global _DEFAULT
-    with _DEFAULT_LOCK:
-        if _DEFAULT is not None:
-            _DEFAULT.close()
-        _DEFAULT = None
 
 
 def wrap_chat_fn(inner: ChatFn, *, kind: str = KIND_INTERACTIVE) -> ChatFn:

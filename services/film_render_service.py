@@ -4,13 +4,14 @@ from __future__ import annotations
 import hashlib
 import os
 import secrets
-from collections.abc import Callable
 from pathlib import Path
 
 import cv2
 import numpy as np
 from PIL import Image
 
+from op_kernel import apply_livehouse_film, apply_optical_console_enhancements, apply_parametric_grade
+from services.film_presets import FILM_GRADES
 from services.path_service import PathResolver
 from services.image_service import read_exif_orientation_tag
 from services.optical_params import OpticalConsoleParams
@@ -18,54 +19,6 @@ from services.edit_adjustments import EditAdjustments
 
 # VLM-driven per-image grade ("Automated"). Not a fixed preset — params come per request.
 AUTOMATED_VARIANT_ID = "film_automated"
-
-FILM_VARIANT_IDS: tuple[str, ...] = (
-    "film_default",
-    "film_livehouse",
-    "film_cinestill_800t",
-    "film_cinestill_50d",
-    "film_cold_v2",
-    "film_cold_v3",
-    "film_cold_v4",
-    "film_black_mist",
-    "film_ricoh_gr",
-    "film_portra_400",
-    "film_gold_200",
-    "film_ektar_100",
-    "film_fuji_400h",
-    "film_fuji_classic_neg",
-    "film_hp5_bw",
-    "film_tri_x_bw",
-    "film_velvia_50",
-    "film_superia_400",
-    "film_kodachrome_64",
-    "film_lomo_xpro",
-    "film_ultra_vivid",
-    "film_agfa_vista_200",
-    "film_astia_100f",
-    "film_polaroid_vivid",
-    "film_neon_pop",
-    "film_teal_magenta",
-    "film_sunset_chrome",
-    "film_holga_vivid",
-    "film_provia_100f",
-    "film_dutch_golden",
-    "film_aquamarine_pop",
-    "film_rose_gold",
-    "film_expired_slide",
-    "film_candy_chrome",
-    "film_neon_tokyo",
-    "film_neon_cyan",
-    "film_neon_magenta",
-    "film_neon_club",
-    "film_neon_signage",
-    "film_neon_haze",
-    "film_mexico_sun",
-    "film_spain_passion",
-    "film_latin_cinema",
-    "film_wong_kar_wai",
-    "film_retro_literary_portrait",
-)
 
 _RAW_EXT = frozenset({".arw", ".dng", ".cr2", ".cr3", ".nef", ".raf", ".rw2", ".orf"})
 
@@ -238,7 +191,7 @@ def load_rgb_u8(
                 **raw_options,
             )
 
-    from services.jpeg_exif_orientation import open_display_ready_image
+    from utils.jpeg_exif_orientation import open_display_ready_image
 
     im = open_display_ready_image(image_path, 0)
     return np.array(im.convert("RGB"), dtype=np.uint8)
@@ -252,104 +205,7 @@ def _apply_variant(
     adjustments: EditAdjustments | None = None,
 ) -> np.ndarray:
     from services.optical_params import _strength_multiplier
-    from op_kernel import (
-        apply_black_mist_film,
-        apply_cinestill_800t,
-        apply_film_default,
-        apply_film_cinestill_50d,
-        apply_film_ektar_100,
-        apply_film_fuji_400h,
-        apply_film_fuji_classic_neg,
-        apply_film_gold_200,
-        apply_film_hp5_bw,
-        apply_film_portra_400,
-        apply_film_tri_x_bw,
-        apply_film_velvia_50,
-        apply_film_superia_400,
-        apply_film_kodachrome_64,
-        apply_film_lomo_xpro,
-        apply_film_ultra_vivid,
-        apply_film_agfa_vista_200,
-        apply_film_astia_100f,
-        apply_film_polaroid_vivid,
-        apply_film_neon_pop,
-        apply_film_teal_magenta,
-        apply_film_sunset_chrome,
-        apply_film_holga_vivid,
-        apply_film_provia_100f,
-        apply_film_dutch_golden,
-        apply_film_aquamarine_pop,
-        apply_film_rose_gold,
-        apply_film_expired_slide,
-        apply_film_candy_chrome,
-        apply_film_neon_tokyo,
-        apply_film_neon_cyan,
-        apply_film_neon_magenta,
-        apply_film_neon_club,
-        apply_film_neon_signage,
-        apply_film_neon_haze,
-        apply_film_mexico_sun,
-        apply_film_spain_passion,
-        apply_film_latin_cinema,
-        apply_film_wong_kar_wai,
-        apply_film_retro_literary_portrait,
-        apply_livehouse_cold_film_v2,
-        apply_livehouse_cold_film_v3,
-        apply_livehouse_cold_film_v4,
-        apply_livehouse_film,
-        apply_ricoh_gr_positive_film,
-    )
-
-    fn_map: dict[str, Callable[[np.ndarray], np.ndarray]] = {
-        "film_default": apply_film_default,
-        "film_cinestill_800t": apply_cinestill_800t,
-        "film_cinestill_50d": apply_film_cinestill_50d,
-        "film_cold_v2": apply_livehouse_cold_film_v2,
-        "film_cold_v3": apply_livehouse_cold_film_v3,
-        "film_cold_v4": apply_livehouse_cold_film_v4,
-        "film_black_mist": apply_black_mist_film,
-        "film_ricoh_gr": apply_ricoh_gr_positive_film,
-        "film_portra_400": apply_film_portra_400,
-        "film_gold_200": apply_film_gold_200,
-        "film_ektar_100": apply_film_ektar_100,
-        "film_fuji_400h": apply_film_fuji_400h,
-        "film_fuji_classic_neg": apply_film_fuji_classic_neg,
-        "film_hp5_bw": apply_film_hp5_bw,
-        "film_tri_x_bw": apply_film_tri_x_bw,
-        "film_velvia_50": apply_film_velvia_50,
-        "film_superia_400": apply_film_superia_400,
-        "film_kodachrome_64": apply_film_kodachrome_64,
-        "film_lomo_xpro": apply_film_lomo_xpro,
-        "film_ultra_vivid": apply_film_ultra_vivid,
-        "film_agfa_vista_200": apply_film_agfa_vista_200,
-        "film_astia_100f": apply_film_astia_100f,
-        "film_polaroid_vivid": apply_film_polaroid_vivid,
-        "film_neon_pop": apply_film_neon_pop,
-        "film_teal_magenta": apply_film_teal_magenta,
-        "film_sunset_chrome": apply_film_sunset_chrome,
-        "film_holga_vivid": apply_film_holga_vivid,
-        "film_provia_100f": apply_film_provia_100f,
-        "film_dutch_golden": apply_film_dutch_golden,
-        "film_aquamarine_pop": apply_film_aquamarine_pop,
-        "film_rose_gold": apply_film_rose_gold,
-        "film_expired_slide": apply_film_expired_slide,
-        "film_candy_chrome": apply_film_candy_chrome,
-        "film_neon_tokyo": apply_film_neon_tokyo,
-        "film_neon_cyan": apply_film_neon_cyan,
-        "film_neon_magenta": apply_film_neon_magenta,
-        "film_neon_club": apply_film_neon_club,
-        "film_neon_signage": apply_film_neon_signage,
-        "film_neon_haze": apply_film_neon_haze,
-        "film_mexico_sun": apply_film_mexico_sun,
-        "film_spain_passion": apply_film_spain_passion,
-        "film_latin_cinema": apply_film_latin_cinema,
-        "film_wong_kar_wai": apply_film_wong_kar_wai,
-        "film_retro_literary_portrait": apply_film_retro_literary_portrait,
-    }
-    fn = fn_map.get(variant_id)
     if variant_id == AUTOMATED_VARIANT_ID:
-        from op_kernel import apply_parametric_grade
-
         out = (
             apply_parametric_grade(rgb, adjustments)
             if adjustments is not None
@@ -367,14 +223,12 @@ def _apply_variant(
             color_strength=0.94,
             grain_strength=grain,
         )
-    elif fn is None:
-        raise ValueError(f"unknown film variant: {variant_id}")
+    elif variant_id in FILM_GRADES:
+        out = FILM_GRADES[variant_id](rgb)
     else:
-        out = fn(rgb)
+        raise ValueError(f"unknown film variant: {variant_id}")
     out = np.asarray(out, dtype=np.uint8)
     if optical and optical.has_optical_effects():
-        from op_kernel import apply_optical_console_enhancements
-
         baked = variant_id == "film_livehouse"
         out = apply_optical_console_enhancements(
             out,

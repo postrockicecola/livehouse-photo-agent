@@ -558,7 +558,7 @@ def plan_dispatch(
     for ingest). Missing / stale rows are ignored upstream.
     """
     p = policy or DispatchPolicy.from_env()
-    from services.worker_pools import required_executor_class_for_job
+    from utils.worker_pools import required_executor_class_for_job
 
     for r in candidate_rows:
         if "required_executor_class" not in r:
@@ -677,15 +677,3 @@ def plan_dispatch_for_job_ids(
     """Load dispatch metadata and run :func:`plan_dispatch`."""
     rows = get_jobs_dispatch_metadata(conn, job_ids)
     return plan_dispatch(conn, rows, policy=policy)
-
-
-def by_type_counts(job_ids: list[int], conn: Any) -> dict[str, int]:
-    """Helper for logging: count job types for a list of ids (requires DB)."""
-    if not job_ids:
-        return {}
-    rows = get_jobs_dispatch_metadata(conn, job_ids)
-    out: dict[str, int] = {}
-    for r in rows:
-        jt = str(r.get("job_type") or "UNKNOWN")
-        out[jt] = out.get(jt, 0) + 1
-    return out

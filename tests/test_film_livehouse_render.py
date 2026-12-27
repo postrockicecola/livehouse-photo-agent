@@ -5,7 +5,8 @@ import unittest
 import numpy as np
 
 from op_kernel import apply_film_default, apply_livehouse_film
-from services.film_render_service import FILM_VARIANT_IDS, _apply_variant
+from services.film_presets import FILM_VARIANT_IDS
+from services.film_render_service import _apply_variant
 
 
 class FilmLivehouseRenderTests(unittest.TestCase):

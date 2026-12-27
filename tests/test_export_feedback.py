@@ -1,6 +1,5 @@
 from utils.export_feedback import (
     append_export_feedback_event,
-    exported_files_aggregate,
     read_export_feedback,
 )
 
@@ -31,4 +30,3 @@ def test_append_export_feedback(tmp_path):
     assert len(doc["events"]) == 1
     assert doc["events"][0]["use_session_vibe"] is True
     assert doc["events"][0]["items"][0]["file"] == "DSC0001.ARW"
-    assert exported_files_aggregate(previews)["DSC0001.ARW"] == 1

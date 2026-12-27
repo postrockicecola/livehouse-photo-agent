@@ -359,10 +359,6 @@ def inference_queue_periodic_window_snapshot(*, window_sec: float = 5.0) -> dict
     }
 
 
-def prometheus_enabled() -> bool:
-    return _PROM_AVAILABLE
-
-
 def refresh_cluster_prometheus_gauges(conn: Any | None = None) -> None:
     """Refresh SQLite-authoritative gauges immediately before an API scrape."""
     if not _PROM_AVAILABLE:

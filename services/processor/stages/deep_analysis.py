@@ -1485,9 +1485,6 @@ class Stage3FastFirstHooks:
     model_provider: str
     model_name: str
     pipeline_trace_session: Any | None = None
-    # Optional: called once per image after audit_line so the caller can record
-    # a model_runs ledger row without coupling this module to the DB layer.
-    record_model_run: Optional[Callable[[str, Dict[str, Any]], None]] = None
 
 
 def _append_stage3_latency_stats(hooks: Stage3FastFirstHooks, fast_s: float, full_s: float) -> None:
@@ -2201,11 +2198,6 @@ def run_stage3_fast_first(
                 debug_info=debug_info,
             )
             hooks.append_audit_line(file_path, fak)
-            if hooks.record_model_run is not None:
-                try:
-                    hooks.record_model_run(file_path, fak)
-                except Exception:
-                    pass
             log.warning(
                 "\n".join(
                     build_early_reject_log_lines(
@@ -2252,11 +2244,6 @@ def run_stage3_fast_first(
             )
             _s3cache.store_result(cache_key, cached_inner)
         hooks.append_audit_line(file_path, merged)
-        if hooks.record_model_run is not None:
-            try:
-                hooks.record_model_run(file_path, merged)
-            except Exception:
-                pass
         fast_s = fast_time_by_name[fn]
         full_s = float(full_time_by_name.get(fn, 0.0))
         with hooks.progress_lock:

@@ -22,21 +22,19 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from services.gallery_film_prewarm import (
-    enqueue_gallery_cinestill_prewarm,
     try_enqueue_gallery_cinestill_prewarm,
 )
+from services.film_presets import FILM_VARIANT_IDS
 from services.film_render_service import (
     AUTOMATED_VARIANT_ID,
-    FILM_VARIANT_IDS,
     path_allowed_for_film_render,
     render_film_to_cache,
 )
 from services.edit_adjustments import EditAdjustments, parse_edit_adjustments_response
 from services.image_service import ImageService
-from services.jpeg_exif_orientation import rotation_needed_for_pixels
+from utils.jpeg_exif_orientation import rotation_needed_for_pixels
 from services import gallery_runtime
 from services.gallery_runtime import configure_base_dir as configure_gallery_routes
-from services.gallery_runtime import gallery_path_roots as _gallery_path_roots
 from services.gallery_runtime import path_resolver as _path_resolver
 from services.gallery_runtime import resolve_gallery_image_path as _resolve_gallery_image_path
 from services.gallery_runtime import runtime_base_dir as _runtime_base_dir
@@ -151,7 +149,6 @@ def _curation_api_payload(data: dict[str, Any] | None) -> dict[str, Any] | None:
 def _gallery_analysis_state(previews_dir: str) -> tuple[bool, int | None, str | None]:
     """Report executing work separately from jobs still waiting for a worker."""
     from utils.studio_sessions import (
-        RUNNABLE_ANALYZE_STATUSES,
         find_brain_session_id,
         find_runnable_analyze_job_id,
     )
@@ -174,26 +171,6 @@ def _gallery_analysis_state(previews_dir: str) -> tuple[bool, int | None, str | 
                 return True, job_id, status
             waiting_job = (False, job_id, status)
 
-        # Staged pipelines use one PIPELINE_STAGE row per step. Prefer an
-        # executing stage over its queued successors.
-        if session_id is not None:
-            placeholders = ",".join("?" * len(RUNNABLE_ANALYZE_STATUSES))
-            row = conn.execute(
-                f"""
-                SELECT id, status
-                FROM jobs
-                WHERE session_id = ?
-                  AND job_type = 'PIPELINE_STAGE'
-                  AND status IN ({placeholders})
-                ORDER BY CASE WHEN status IN ('QUEUED', 'FAILED_RETRYABLE') THEN 1 ELSE 0 END,
-                         COALESCE(stage_order, 0) ASC, id ASC
-                LIMIT 1
-                """,
-                (session_id, *RUNNABLE_ANALYZE_STATUSES),
-            ).fetchone()
-            if row is not None:
-                status = str(row["status"])
-                return status in executing, int(row["id"]), status
     except Exception:
         import logging
 
@@ -252,7 +229,7 @@ def _auto_capture_rotation(path_abs: str) -> int:
     Orientation is immutable per file, so caching is safe and keeps ``/image`` cheap even
     on cache hits. Returns 0 for EXIF-carrying JPEGs (``exif_transpose`` handles those).
     """
-    from services.jpeg_exif_orientation import resolve_capture_rotation_degrees
+    from utils.jpeg_exif_orientation import resolve_capture_rotation_degrees
 
     try:
         return int(resolve_capture_rotation_degrees(path_abs))
@@ -335,7 +312,6 @@ def get_film_render(
     ),
 ):
     """Run ``op_kernel`` film kernel on demand (cached under ``Previews/runtime/film_render_cache``)."""
-    from services.optical_params import parse_optical_p1
 
     base_dir = _runtime_base_dir()
     resolver = _path_resolver(base_dir)
@@ -913,42 +889,6 @@ def enqueue_prewarm_gallery_film(_ops: None = Depends(require_ops_auth)):
         "previews_base": base,
         "skipped": task_id is None,
     }
-
-
-@router.post("/api/tasks/luma-professional")
-def enqueue_luma_workflow(
-    request: Request,
-    raw_path: str,
-    out_path: str,
-    x_livehouse_ops_token: str | None = Header(default=None, alias="X-Livehouse-Ops-Token"),
-    x_luma_token: str | None = Header(default=None, alias="X-Luma-Token"),
-    authorization: str | None = Header(default=None),
-):
-    """Enqueue luma professional workflow — ops-auth + path allowlist required."""
-    from utils.http_security import path_is_under_roots, require_ops_auth
-
-    require_ops_auth(
-        request,
-        x_livehouse_ops_token=x_livehouse_ops_token,
-        x_luma_token=x_luma_token,
-        authorization=authorization,
-    )
-    roots = _gallery_path_roots()
-    try:
-        raw_p = Path(raw_path).expanduser().resolve(strict=False)
-        out_p = Path(out_path).expanduser().resolve(strict=False)
-    except OSError as exc:
-        raise HTTPException(status_code=400, detail="invalid path") from exc
-    if not raw_p.is_file() or not path_is_under_roots(raw_p, roots):
-        raise HTTPException(status_code=403, detail="raw_path not allowed")
-    if not path_is_under_roots(out_p, roots) and not path_is_under_roots(out_p.parent, roots):
-        raise HTTPException(status_code=403, detail="out_path not allowed")
-
-    task = celery_client.send_task(
-        "tasks.run_luma_professional_workflow",
-        kwargs={"raw_path": str(raw_p), "out_path": str(out_p)},
-    )
-    return {"task_id": task.id, "task_name": "tasks.run_luma_professional_workflow"}
 
 
 @router.get("/api/tasks/{task_id}")

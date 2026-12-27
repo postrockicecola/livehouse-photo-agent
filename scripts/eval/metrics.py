@@ -131,7 +131,6 @@ def cohen_kappa(a: Sequence[bool], b: Sequence[bool]) -> float:
     xb = np.asarray(b, dtype=bool)
     if xa.shape != xb.shape or len(xa) == 0:
         return float("nan")
-    n = float(len(xa))
     po = float(np.mean(xa == xb))
     p_yes = float(np.mean(xa)) * float(np.mean(xb))
     p_no = float(np.mean(~xa)) * float(np.mean(~xb))

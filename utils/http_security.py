@@ -1,13 +1,11 @@
-"""Shared HTTP security helpers: path allowlists, ops auth, CORS, SSRF, rate limits."""
+"""Shared HTTP security helpers: path allowlists, ops auth, CORS, rate limits."""
 from __future__ import annotations
 
 import ipaddress
 import logging
 import os
-import socket
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
-from urllib.parse import urlparse
+from typing import Optional, Sequence
 
 from fastapi import Header, HTTPException, Request
 
@@ -160,70 +158,3 @@ def require_ingest_auth(
         status_code=503,
         detail="LIVEHOUSE_INGEST_TOKEN is not configured",
     )
-
-
-_BLOCKED_HOSTS = frozenset(
-    {
-        "localhost",
-        "metadata.google.internal",
-        "metadata",
-    }
-)
-
-
-def assert_public_http_url(url: str) -> str:
-    """Reject non-http(s) and private/loopback/link-local targets (SSRF guard)."""
-    parsed = urlparse(url.strip())
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError("url must be http(s)")
-    host = (parsed.hostname or "").strip().lower()
-    if not host or host in _BLOCKED_HOSTS:
-        raise ValueError("url host is not allowed")
-    # Block literal IPs in private ranges.
-    try:
-        ip = ipaddress.ip_address(host)
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-            or ip.is_unspecified
-        ):
-            raise ValueError("url resolves to a non-public address")
-        return url
-    except ValueError as exc:
-        if "non-public" in str(exc) or "not allowed" in str(exc):
-            raise
-        # Hostname — resolve and check every A/AAAA.
-        pass
-
-    try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
-        raise ValueError(f"url host could not be resolved: {exc}") from exc
-    for info in infos:
-        addr = info[4][0]
-        try:
-            ip = ipaddress.ip_address(addr)
-        except ValueError:
-            continue
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-            or ip.is_unspecified
-        ):
-            raise ValueError("url resolves to a non-public address")
-    return url
-
-
-def client_safe_error(exc: BaseException, *, public: str = "internal server error") -> str:
-    """Log-friendly: never return raw exception text for unknown failures."""
-    if isinstance(exc, (ValueError, FileNotFoundError)):
-        msg = str(exc).strip()
-        if msg and len(msg) < 200 and "\n" not in msg:
-            return msg
-    return public

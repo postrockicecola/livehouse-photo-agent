@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from services.job_artifacts import KIND_ANALYSIS_RESULTS
+from utils.job_artifacts import KIND_ANALYSIS_RESULTS
 from utils.luma_brain import (
     brain_connect,
     create_job,

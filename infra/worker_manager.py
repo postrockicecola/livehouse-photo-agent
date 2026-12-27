@@ -11,7 +11,7 @@ Operator controls (``PAUSED`` / ``DRAINING`` / ``ERROR``) are preserved: heartbe
 **Executor class / pool:** ``WorkerManager`` stores the pool id in ``workers.worker_type``
 (legacy name). Set ``LIVEHOUSE_EXECUTOR_CLASS`` (default ``general``) so a single Celery process
 accepts every job kind; dedicated pools use values like ``inference`` or ``ingest`` — see
-``services.worker_pools``.
+``utils.worker_pools``.
 
 **Admission capacity:** ``workers.capacity`` comes from :mod:`infra.worker_capacity` — binds Celery
 concurrency (``CELERY_WORKER_CONCURRENCY`` / worker handle), optional ``LIVEHOUSE_WORKER_ADMISSION_CAP``,
@@ -48,7 +48,7 @@ _PROCESS_BOOT_TS = int(time.time())
 
 
 def executor_class_from_env() -> str:
-    """Logical executor pool / worker class advertised on ``workers.worker_type`` (see ``services.worker_pools``)."""
+    """Logical executor pool / worker class advertised on ``workers.worker_type`` (see ``utils.worker_pools``)."""
     raw = (os.environ.get("LIVEHOUSE_EXECUTOR_CLASS") or "general").strip()
     return raw if raw else "general"
 

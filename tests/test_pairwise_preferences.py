@@ -1,4 +1,4 @@
-from services.pairwise_preferences import aggregate_win_loss_keys, pairwise_edge_records
+from services.pairwise_preferences import pairwise_edge_records
 from utils.pairwise_preferences import (
     append_pairwise_preferences,
     clear_pairwise_preferences,
@@ -63,8 +63,6 @@ def test_edge_records_for_ranking(tmp_path):
     assert len(edges) == 1
     assert edges[0]["winner_key"] == "w.jpg"
     assert edges[0]["weight"] > 1.0
-    wins, losses = aggregate_win_loss_keys(previews)
-    assert wins["w.jpg"] == 1
-    assert losses["l.jpg"] == 1
+    assert edges[0]["loser_key"] == "l.jpg"
     clear_pairwise_preferences(previews)
     assert read_pairwise_preferences(previews) is None

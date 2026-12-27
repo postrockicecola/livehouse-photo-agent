@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from services.film_recommend_service import find_row_by_file, recommend_film_for_row
-from services.film_render_service import FILM_VARIANT_IDS
+from services.film_presets import FILM_VARIANT_IDS
 
 
 def test_recommend_neon_from_tags() -> None:

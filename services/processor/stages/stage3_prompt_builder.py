@@ -9,11 +9,8 @@ from services.processor.stages.stage3_prompt_registry import (
     PROMPT_VERSION,
     compose_lifestyle_stage3_fast_prompt,
     compose_lifestyle_stage3_full_prompt,
-    compose_stage3_defect_head_prompt,
-    compose_stage3_semantic_compact_prompt,
     compose_stage3_fast_prompt,
     compose_stage3_full_prompt,
-    compose_stage3_semantic_first_prompt,
 )
 
 # Re-export for benchmarks, meta, and A/B hooks.
@@ -24,27 +21,6 @@ STAGE3_LIFESTYLE_PROMPT_VERSION = LIFESTYLE_PROMPT_VERSION
 def stage3_analysis_mode(config: dict[str, Any] | None) -> str:
     raw = ((config or {}).get("processing") or {}).get("analysis_mode")
     return "lifestyle" if str(raw or "").strip().lower() == "lifestyle" else "livehouse"
-
-
-def stage1_compact_line(stage1: dict[str, Any] | None) -> str:
-    """Turn Stage1 numbers into one English hint line for the VLM prompt.
-
-    Example::
-
-        stage1_compact_line({
-            "laplacian_var": 80,
-            "edge_ratio": 0.02,
-            "highlight_frac": 0.30,
-            "blur_type": "motion_blur",
-        })
-        # -> "Image signals: sharpness=moderate sharpness (laplacian_var=80); "
-        #    "edge_structure=sparse edges (edge_ratio=0.020); "
-        #    "highlights=highlight clipping risk (highlight_frac=0.30); "
-        #    "blur_type=motion_blur.\\n"
-
-        stage1_compact_line(None)  # -> ""
-    """
-    return stage1_semantic_lines(stage1)
 
 
 def build_stage3_fast_prompt(
@@ -76,35 +52,6 @@ def build_stage3_fast_prompt(
         stage1_features=stage1_features,
         stage1_line_fn=stage1_semantic_lines,
     )
-
-
-def build_stage3_semantic_first_prompt() -> str:
-    """A/B prompt: inspect semantic_gate first, then score. Not used in production routing.
-
-    Example::
-
-        build_stage3_semantic_first_prompt()
-        # -> English prompt whose JSON starts with semantic_gate, then score/verdict/tags.
-        #    No Stage1 line, no blur note (no arguments).
-    """
-    return compose_stage3_semantic_first_prompt()
-
-
-def build_stage3_defect_head_prompt() -> str:
-    """Standalone defect head for A/B. Not used in the production full pass."""
-    return compose_stage3_defect_head_prompt()
-
-
-def build_stage3_semantic_compact_prompt() -> str:
-    """A/B prompt: short Chinese gate-first contract for small local VLMs.
-
-    Example::
-
-        build_stage3_semantic_compact_prompt()
-        # -> "你是 Livehouse 演出摄影质检员。..." plus a compact JSON schema
-        #    {semantic_gate, score, verdict, tags, mood_tags}.
-    """
-    return compose_stage3_semantic_compact_prompt()
 
 
 def build_stage3_prompt(

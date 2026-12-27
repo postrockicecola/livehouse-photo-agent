@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PIL import Image
 
-from services import jpeg_exif_orientation as jeo
+from utils import jpeg_exif_orientation as jeo
 
 
 def _write_jpeg(path, size=(40, 20), exif_orientation: int | None = None) -> None:

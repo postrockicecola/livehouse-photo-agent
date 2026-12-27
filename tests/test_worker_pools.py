@@ -1,8 +1,8 @@
 """Executor pool naming / routing helpers."""
 from __future__ import annotations
 
-from services.pipeline_stages import STAGE_JOB_TYPE
-from services.worker_pools import (
+from utils.pipeline_stages import STAGE_JOB_TYPE
+from utils.worker_pools import (
     EXECUTOR_INFERENCE,
     normalize_executor_class,
     required_executor_class_for_job,
