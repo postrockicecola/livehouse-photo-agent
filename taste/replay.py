@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import json
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
 
@@ -19,12 +18,12 @@ import numpy as np
 from taste.embed import show_embeddings
 from taste.labels import Show, load_shows
 from taste.model import FEATURE_VERSION, RIDGE, TasteModel, column, show_features
+from taste.train import CACHE
 
 HOLDOUT_FROM = "2026-08-01"
 MIN_HISTORY = 5
 BUDGETS = (0.1, 0.2, 0.3)
 FOLDED_BUDGETS = (0.05, 0.1, 0.2)
-CACHE = Path(".runtime/taste")
 
 
 def hits_at(scores: np.ndarray, delivered: np.ndarray, k: int) -> float:
@@ -40,19 +39,13 @@ def recall_at(scores: np.ndarray, delivered: np.ndarray, budget: float) -> float
     return hits_at(scores, delivered, int(np.ceil(budget * len(scores)))) / delivered.sum()
 
 
-def _before_vlm(show: Show) -> Show:
-    """The show as admission sees it: a frame's VLM score must not help choose it for the VLM."""
-    return replace(show, scores={k: v for k, v in show.scores.items() if k not in show.vlm_seen})
-
-
-def _evaluate(show: Show, taste: np.ndarray, admission: np.ndarray, history: int) -> dict:
+def _evaluate(show: Show, taste: np.ndarray, history: int) -> dict:
     y = np.array([f in show.delivered for f in show.frames])
     rankers = {
         "sharpness": np.nan_to_num(column(show, "laplacian"), nan=-1.0),
         "pipeline": np.nan_to_num(column(show, "overall"), nan=-1.0),
         "taste": taste,
     }
-    calls = len(show.vlm_seen)
     return {
         "show": show.date,
         "split": "holdout" if show.date >= HOLDOUT_FROM else "dev",
@@ -64,9 +57,8 @@ def _evaluate(show: Show, taste: np.ndarray, admission: np.ndarray, history: int
             for name, s in rankers.items()
         },
         "vlm": {
-            "calls": calls,
+            "calls": len(show.vlm_seen),
             "delivered_seen_actual": len(show.vlm_seen & show.delivered),
-            "delivered_seen_if_taste_chose": round(hits_at(admission, y, calls), 2),
         },
     }
 
@@ -163,9 +155,6 @@ def summarize(rows: list[dict]) -> dict:
             "calls": sum(v["calls"] for v in vlm),
             "share_of_frames": round(sum(v["calls"] for v in vlm) / frames, 4),
             "delivered_seen_actual": sum(v["delivered_seen_actual"] for v in vlm),
-            "delivered_seen_if_taste_chose": round(
-                sum(v["delivered_seen_if_taste_chose"] for v in vlm), 1
-            ),
         },
     }
 
@@ -176,13 +165,11 @@ def replay(shows: list[Show], cache: Path = CACHE) -> tuple[list[dict], TasteMod
     for _, same_day in groupby(shows, key=lambda s: s.date):
         learned = []
         for show in same_day:
-            emb = show_embeddings(show, cache)
-            x = show_features(show, emb)
+            x = show_features(show, show_embeddings(show, cache))
             # Never analyzed -> no baseline to compare with; still valid training data.
             if len(model.shows) >= MIN_HISTORY and show.scores:
-                admission = model.score(show_features(_before_vlm(show), emb))
                 taste = model.score(x)
-                rows.append(_evaluate(show, taste, admission, len(model.shows)))
+                rows.append(_evaluate(show, taste, len(model.shows)))
                 by_stem = dict(zip(show.frames, map(float, taste)))
                 folds.append((show.rows, by_stem, show.delivered, len(show.frames)))
             learned.append((show.key, x, np.array([f in show.delivered for f in show.frames])))
@@ -199,12 +186,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--archive", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=Path("reports/taste/replay.json"))
-    ap.add_argument("--model-out", type=Path, default=CACHE / "model.npz")
     args = ap.parse_args()
 
     shows = load_shows(args.archive)
-    rows, model = replay(shows)
-    model.save(args.model_out)
+    rows, _ = replay(shows)
     report = {
         "schema_version": "taste_replay.v1",
         "protocol": {

@@ -52,33 +52,30 @@ export default function EvalPage() {
             <table className="w-full min-w-[480px] text-left text-sm">
               <thead className="border-b border-white/[0.08] bg-white/[0.03] text-[11px] text-white/45">
                 <tr>
-                  <th className="px-3 py-2.5 font-normal">只看排在前面的</th>
-                  <th className="px-3 py-2.5 font-normal">5%</th>
-                  <th className="px-3 py-2.5 font-normal">10%</th>
-                  <th className="px-3 py-2.5 font-normal">20%</th>
+                  <th className="px-3 py-2.5 font-normal">送进 VLM 的比例</th>
+                  <th className="px-3 py-2.5 font-normal">启发式排序</th>
+                  <th className="px-3 py-2.5 font-normal">学到的口味</th>
                 </tr>
               </thead>
               <tbody className="tabular-nums text-white/65">
-                {TASTE_REPLAY.moments.map((row) => (
-                  <tr key={row.ranker} className="border-b border-white/[0.06]">
-                    <td className="px-3 py-3 text-white/85">{row.ranker}</td>
-                    {row.at.map((value, i) => (
-                      <td key={i} className="px-3 py-3">
-                        {(value * 100).toFixed(1)}%
-                      </td>
-                    ))}
+                {TASTE_REPLAY.admission.rows.map((row) => (
+                  <tr key={row.label} className="border-b border-white/[0.06]">
+                    <td className="px-3 py-3 text-white/85">{row.label}</td>
+                    <td className="px-3 py-3">{(row.heuristic * 100).toFixed(1)}%</td>
+                    <td className="px-3 py-3">{(row.taste * 100).toFixed(1)}%</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           <p className="mt-3 max-w-2xl text-[12px] leading-relaxed text-white/40">
-            表中是能找到的交付瞬间比例（相册默认折叠连拍）。前 10% 处比原流水线多{" "}
-            {(TASTE_REPLAY.gainAt10.mean * 100).toFixed(1)} 个百分点（95% CI{" "}
-            {(TASTE_REPLAY.gainAt10.ci95[0] * 100).toFixed(1)}–{(TASTE_REPLAY.gainAt10.ci95[1] * 100).toFixed(1)}
-            ），{TASTE_REPLAY.shows} 场中 {TASTE_REPLAY.gainAt10.showsImproved} 场更好；看到 20% 时两者没有差别。同样{" "}
-            {TASTE_REPLAY.vlm.calls} 次 VLM 调用，当时覆盖 {TASTE_REPLAY.vlm.deliveredSeenActual} 张交付照，由口味挑选则为{" "}
-            {TASTE_REPLAY.vlm.deliveredSeenIfTasteChose} 张。
+            两列的 VLM 调用数相同（{TASTE_REPLAY.admission.vlmCalls.toLocaleString("en-US")} 次）。交付瞬间多覆盖{" "}
+            {(TASTE_REPLAY.admission.momentGain.mean * 100).toFixed(1)} 个百分点（95% CI{" "}
+            {(TASTE_REPLAY.admission.momentGain.ci95[0] * 100).toFixed(1)}–
+            {(TASTE_REPLAY.admission.momentGain.ci95[1] * 100).toFixed(1)}），{TASTE_REPLAY.shows} 场中{" "}
+            {TASTE_REPLAY.admission.momentGain.showsImproved} 场更好；具体到同一张的差异不显著。用于相册排序时，看前 5%
+            能找到的交付瞬间从 {(TASTE_REPLAY.galleryTop5.pipeline * 100).toFixed(1)}% 到{" "}
+            {(TASTE_REPLAY.galleryTop5.taste * 100).toFixed(1)}%。
           </p>
           <p className="mt-1 font-mono text-[10px] text-white/25">{TASTE_REPLAY.reportPath}</p>
         </section>

@@ -75,8 +75,9 @@ def features(emb: np.ndarray, overall: np.ndarray, laplacian: np.ndarray) -> np.
     )
 
 
-def show_features(show: Show, emb: np.ndarray) -> np.ndarray:
-    return features(emb, column(show, "overall"), column(show, "laplacian"))
+def show_features(show: Show, emb: np.ndarray, score: str = "overall") -> np.ndarray:
+    """``score="overall"`` ranks an analyzed show; ``"heuristic"`` uses only pre-VLM signals."""
+    return features(emb, column(show, score), column(show, "laplacian"))
 
 
 @dataclass

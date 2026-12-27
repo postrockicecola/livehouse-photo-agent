@@ -77,6 +77,7 @@ from services.processor.reporting import (
     write_gallery_launch_scripts,
     write_preview_html_with_folders,
 )
+from taste.admission import taste_priority
 from utils.runtime_session import write_latest_session_pointer
 from services.processor.pipeline_log_display import (
     build_early_reject_log_lines,
@@ -866,6 +867,7 @@ class PipelineStageRunner:
             eligible,
             config=self.config,
             batch_input_scale_n=int(scale_n),
+            priority=taste_priority(eligible, self.source_dir, self.config),
         )
         if gate_diag["before"] != gate_diag["after"]:
             logger.info(
@@ -889,6 +891,7 @@ class PipelineStageRunner:
                     "burst_groups": gate_diag.get("burst_groups"),
                     "capture_time_available": gate_diag.get("capture_time_available"),
                     "lane_admitted": gate_diag.get("lane_admitted"),
+                    "quality_ranker": gate_diag.get("quality_ranker"),
                     "burst_cap_relaxed": gate_diag.get("burst_cap_relaxed"),
                     "admission_percentile": gate_diag.get("admission_percentile"),
                     "stage3_inferences_saved": gate_diag.get("stage3_inferences_saved"),

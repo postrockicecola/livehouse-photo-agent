@@ -21,7 +21,8 @@ class Show:
     previews_dir: Path
     frames: list[str]
     delivered: set[str]
-    # stem -> {"overall": float, "laplacian": float | None}; empty when the show was never analyzed
+    # stem -> {"overall", "heuristic", "laplacian"}; empty when the show was never analyzed.
+    # overall: the Gallery's order after the VLM. heuristic: the Stage2 score known before it.
     scores: dict[str, dict[str, float | None]] = field(default_factory=dict)
     # stems whose stored result came from a real VLM call (most rows are OpenCV heuristics)
     vlm_seen: set[str] = field(default_factory=set)
@@ -67,7 +68,26 @@ def _row_stem(row: dict) -> str:
     return Path(str(row.get("file") or row.get("path") or "")).stem
 
 
-def _pipeline_scores(rows: list[dict]) -> dict[str, dict[str, float | None]]:
+def _stage2_scores(previews_dir: Path) -> dict[str, float]:
+    """Heuristic scores of frames sent to the VLM; their artifact row only keeps the VLM score."""
+    path = previews_dir / ".luma_pipeline_staged" / "eligible_after_stage2.jsonl"
+    if not path.is_file():
+        return {}
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return {
+        Path(r["file_name"]).stem: 0.6 * float(r["tech_score"]) + 0.4 * float(r["fast_score"])
+        for r in rows
+    }
+
+
+# VLM and heuristic scores are on different scales, so never interleave them: like the Gallery,
+# keep every unscored frame below every scored one. Within a tier the heuristic still ranks.
+_TIER_OFFSET = {"unscored": -200.0, "rejected": -400.0}
+
+
+def _pipeline_scores(
+    rows: list[dict], stage2: dict[str, float]
+) -> dict[str, dict[str, float | None]]:
     out: dict[str, dict[str, float | None]] = {}
     for row in rows:
         stem = _row_stem(row)
@@ -75,12 +95,21 @@ def _pipeline_scores(rows: list[dict]) -> dict[str, dict[str, float | None]]:
         overall = row.get("overall_score")
         if overall is None:
             overall = sub.get("overall")
-        if stem and overall is not None:
-            lap = sub.get("laplacian")
-            out[stem] = {
-                "overall": float(overall),
-                "laplacian": None if lap is None else float(lap),
-            }
+        if not stem or overall is None:
+            continue
+        overall = heuristic = float(overall)
+        status = row.get("score_status")
+        if status in _TIER_OFFSET:
+            heuristic = float(row.get("candidate_priority") or 0.0)
+            overall = heuristic + _TIER_OFFSET[status]
+        elif _was_vlm_scored(row):
+            heuristic = stage2.get(stem)
+        lap = sub.get("laplacian")
+        out[stem] = {
+            "overall": overall,
+            "heuristic": heuristic,
+            "laplacian": None if lap is None else float(lap),
+        }
     return out
 
 
@@ -97,7 +126,7 @@ def load_show(show_dir: Path) -> Show:
         previews_dir=previews,
         frames=frames,
         delivered=_delivered_stems(show_dir) & set(frames),
-        scores=_pipeline_scores(rows),
+        scores=_pipeline_scores(rows, _stage2_scores(previews)),
         vlm_seen={_row_stem(r) for r in rows if _was_vlm_scored(r)} & set(frames),
         rows=rows,
     )

@@ -91,6 +91,7 @@ def select_candidates(
     eligible_rows: Sequence[dict], *, settings: Mapping[str, Any],
     mode_ratio: float | None = None, mode: str | None = None,
     seconds_per_image: float = 22.0,
+    priority: Mapping[str, float] | None = None,
 ) -> tuple[list[dict], list[dict], dict]:
     rows = sorted(eligible_rows, key=_order)
     groups = _groups(rows, settings)
@@ -104,7 +105,11 @@ def select_candidates(
         budget = min(budget, max(0, int(settings["max_candidates"])))
 
     group_for = {i: g for g, group in enumerate(groups) for i in group}
-    quality = sorted(range(n), key=lambda i: (-_quality(rows[i]), str(rows[i]["file_name"])))
+    # ``priority`` (file_name -> score) replaces the heuristic order of the quality lane only;
+    # coverage, ambiguous and exploration lanes stay independent of any learned preference.
+    use_priority = bool(priority) and all(str(r["file_name"]) in priority for r in rows)
+    rank = (lambda r: float(priority[str(r["file_name"])])) if use_priority else _quality
+    quality = sorted(range(n), key=lambda i: (-rank(rows[i]), str(rows[i]["file_name"])))
     coverage: dict[tuple, list[int]] = defaultdict(list)
     ambiguous: dict[str, list[int]] = defaultdict(list)
     bins = max(1, int(settings.get("coverage_time_bins", 24)))
@@ -172,6 +177,7 @@ def select_candidates(
         "candidate_budget": budget, "budget_ratio": ratio,
         "burst_groups": len(groups), "capture_time_available": len(valid_times),
         "lane_quotas": quotas, "lane_admitted": dict(Counter(chosen.values())),
+        "quality_ranker": "taste" if use_priority else "heuristic",
         "burst_cap_relaxed": relaxed, "stage3_inferences_saved": len(skipped),
         "estimated_gpu_seconds_saved": len(skipped) * seconds_per_image,
     }

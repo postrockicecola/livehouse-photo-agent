@@ -142,8 +142,7 @@
     "vlm_admission": {
       "calls": 158,
       "share_of_frames": 0.0055,
-      "delivered_seen_actual": 14,
-      "delivered_seen_if_taste_chose": 23.0
+      "delivered_seen_actual": 14
     }
   },
   "holdout": {
@@ -157,38 +156,38 @@
         "0.3": 0.4551
       },
       "pipeline": {
-        "0.1": 0.242,
-        "0.2": 0.3719,
-        "0.3": 0.5197
+        "0.1": 0.2418,
+        "0.2": 0.3716,
+        "0.3": 0.5219
       },
       "taste": {
-        "0.1": 0.2889,
-        "0.2": 0.4382,
-        "0.3": 0.5675
+        "0.1": 0.281,
+        "0.2": 0.4323,
+        "0.3": 0.5687
       }
     },
     "taste_minus_pipeline": {
       "0.1": {
-        "mean": 0.0469,
+        "mean": 0.0392,
         "ci95": [
-          0.0185,
-          0.0758
+          0.0049,
+          0.0729
         ],
         "shows_improved": 10
       },
       "0.2": {
-        "mean": 0.0663,
+        "mean": 0.0606,
         "ci95": [
-          0.0282,
-          0.108
+          0.0202,
+          0.1049
         ],
-        "shows_improved": 11
+        "shows_improved": 10
       },
       "0.3": {
-        "mean": 0.0478,
+        "mean": 0.0468,
         "ci95": [
-          0.0149,
-          0.0794
+          0.0116,
+          0.0808
         ],
         "shows_improved": 11
       }
@@ -197,74 +196,74 @@
       "moment": {
         "0.05": {
           "pipeline": 0.3354,
-          "taste": 0.3693,
+          "taste": 0.3642,
           "taste_minus_pipeline": {
-            "mean": 0.0339,
+            "mean": 0.0288,
             "ci95": [
-              0.0107,
-              0.0587
+              0.0011,
+              0.0567
             ],
             "shows_improved": 10
           }
         },
         "0.1": {
           "pipeline": 0.5334,
-          "taste": 0.5694,
+          "taste": 0.5621,
           "taste_minus_pipeline": {
-            "mean": 0.0361,
+            "mean": 0.0287,
             "ci95": [
-              0.0006,
-              0.0779
+              -0.0157,
+              0.0751
             ],
             "shows_improved": 9
           }
         },
         "0.2": {
           "pipeline": 0.7664,
-          "taste": 0.7626,
+          "taste": 0.7661,
           "taste_minus_pipeline": {
-            "mean": -0.0038,
+            "mean": -0.0003,
             "ci95": [
-              -0.0205,
-              0.0119
+              -0.0167,
+              0.0147
             ],
-            "shows_improved": 5
+            "shows_improved": 6
           }
         }
       },
       "exact": {
         "0.05": {
           "pipeline": 0.2111,
-          "taste": 0.2265,
+          "taste": 0.2215,
           "taste_minus_pipeline": {
-            "mean": 0.0154,
+            "mean": 0.0104,
             "ci95": [
-              -0.0007,
-              0.0329
+              -0.0115,
+              0.0314
             ],
             "shows_improved": 8
           }
         },
         "0.1": {
           "pipeline": 0.3427,
-          "taste": 0.3592,
+          "taste": 0.3527,
           "taste_minus_pipeline": {
-            "mean": 0.0166,
+            "mean": 0.0101,
             "ci95": [
-              -0.0078,
-              0.0402
+              -0.0262,
+              0.0399
             ],
             "shows_improved": 8
           }
         },
         "0.2": {
           "pipeline": 0.518,
-          "taste": 0.5131,
+          "taste": 0.5149,
           "taste_minus_pipeline": {
-            "mean": -0.0049,
+            "mean": -0.0031,
             "ci95": [
-              -0.0215,
-              0.0094
+              -0.0206,
+              0.0119
             ],
             "shows_improved": 6
           }
@@ -274,8 +273,7 @@
     "vlm_admission": {
       "calls": 673,
       "share_of_frames": 0.0246,
-      "delivered_seen_actual": 35,
-      "delivered_seen_if_taste_chose": 86.0
+      "delivered_seen_actual": 35
     }
   },
   "per_show": [
@@ -304,8 +302,7 @@
       },
       "vlm": {
         "calls": 8,
-        "delivered_seen_actual": 1,
-        "delivered_seen_if_taste_chose": 2.0
+        "delivered_seen_actual": 1
       },
       "folded": {
         "pipeline": {
@@ -359,8 +356,7 @@
       },
       "vlm": {
         "calls": 7,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 2.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -414,8 +410,7 @@
       },
       "vlm": {
         "calls": 1,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 0.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -469,8 +464,7 @@
       },
       "vlm": {
         "calls": 3,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 1.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -524,8 +518,7 @@
       },
       "vlm": {
         "calls": 2,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 0.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -579,8 +572,7 @@
       },
       "vlm": {
         "calls": 1,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 1.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -634,8 +626,7 @@
       },
       "vlm": {
         "calls": 7,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 1.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -689,8 +680,7 @@
       },
       "vlm": {
         "calls": 1,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 1.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -744,8 +734,7 @@
       },
       "vlm": {
         "calls": 1,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 0.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -799,8 +788,7 @@
       },
       "vlm": {
         "calls": 16,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 6.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -854,8 +842,7 @@
       },
       "vlm": {
         "calls": 40,
-        "delivered_seen_actual": 9,
-        "delivered_seen_if_taste_chose": 1.0
+        "delivered_seen_actual": 9
       },
       "folded": {
         "pipeline": {
@@ -909,8 +896,7 @@
       },
       "vlm": {
         "calls": 2,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 1.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -964,8 +950,7 @@
       },
       "vlm": {
         "calls": 16,
-        "delivered_seen_actual": 2,
-        "delivered_seen_if_taste_chose": 3.0
+        "delivered_seen_actual": 2
       },
       "folded": {
         "pipeline": {
@@ -1019,8 +1004,7 @@
       },
       "vlm": {
         "calls": 14,
-        "delivered_seen_actual": 2,
-        "delivered_seen_if_taste_chose": 3.0
+        "delivered_seen_actual": 2
       },
       "folded": {
         "pipeline": {
@@ -1074,8 +1058,7 @@
       },
       "vlm": {
         "calls": 2,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 0.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -1129,8 +1112,7 @@
       },
       "vlm": {
         "calls": 37,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 1.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -1184,8 +1166,7 @@
       },
       "vlm": {
         "calls": 48,
-        "delivered_seen_actual": 2,
-        "delivered_seen_if_taste_chose": 13.0
+        "delivered_seen_actual": 2
       },
       "folded": {
         "pipeline": {
@@ -1239,8 +1220,7 @@
       },
       "vlm": {
         "calls": 30,
-        "delivered_seen_actual": 2,
-        "delivered_seen_if_taste_chose": 1.0
+        "delivered_seen_actual": 2
       },
       "folded": {
         "pipeline": {
@@ -1294,8 +1274,7 @@
       },
       "vlm": {
         "calls": 30,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 0.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -1349,8 +1328,7 @@
       },
       "vlm": {
         "calls": 8,
-        "delivered_seen_actual": 1,
-        "delivered_seen_if_taste_chose": 2.0
+        "delivered_seen_actual": 1
       },
       "folded": {
         "pipeline": {
@@ -1404,8 +1382,7 @@
       },
       "vlm": {
         "calls": 26,
-        "delivered_seen_actual": 1,
-        "delivered_seen_if_taste_chose": 7.0
+        "delivered_seen_actual": 1
       },
       "folded": {
         "pipeline": {
@@ -1459,8 +1436,7 @@
       },
       "vlm": {
         "calls": 25,
-        "delivered_seen_actual": 1,
-        "delivered_seen_if_taste_chose": 7.0
+        "delivered_seen_actual": 1
       },
       "folded": {
         "pipeline": {
@@ -1514,8 +1490,7 @@
       },
       "vlm": {
         "calls": 25,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 11.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -1569,8 +1544,7 @@
       },
       "vlm": {
         "calls": 22,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 9.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -1624,8 +1598,7 @@
       },
       "vlm": {
         "calls": 24,
-        "delivered_seen_actual": 0,
-        "delivered_seen_if_taste_chose": 9.0
+        "delivered_seen_actual": 0
       },
       "folded": {
         "pipeline": {
@@ -1679,8 +1652,7 @@
       },
       "vlm": {
         "calls": 20,
-        "delivered_seen_actual": 5,
-        "delivered_seen_if_taste_chose": 3.0
+        "delivered_seen_actual": 5
       },
       "folded": {
         "pipeline": {
@@ -1734,8 +1706,7 @@
       },
       "vlm": {
         "calls": 19,
-        "delivered_seen_actual": 2,
-        "delivered_seen_if_taste_chose": 6.0
+        "delivered_seen_actual": 2
       },
       "folded": {
         "pipeline": {
@@ -1778,19 +1749,18 @@
         },
         "pipeline": {
           "0.1": 0.075,
-          "0.2": 0.131,
-          "0.3": 0.24
+          "0.2": 0.125,
+          "0.3": 0.251
         },
         "taste": {
           "0.1": 0.05,
-          "0.2": 0.125,
-          "0.3": 0.2
+          "0.2": 0.1125,
+          "0.3": 0.2875
         }
       },
       "vlm": {
         "calls": 324,
-        "delivered_seen_actual": 10,
-        "delivered_seen_if_taste_chose": 18.0
+        "delivered_seen_actual": 10
       },
       "folded": {
         "pipeline": {
@@ -1809,12 +1779,12 @@
           "exact": {
             "0.05": 0.0125,
             "0.1": 0.0375,
-            "0.2": 0.1625
+            "0.2": 0.1875
           },
           "moment": {
             "0.05": 0.15,
-            "0.1": 0.3125,
-            "0.2": 0.5125
+            "0.1": 0.3,
+            "0.2": 0.5625
           }
         }
       }
@@ -1837,15 +1807,14 @@
           "0.3": 0.2857
         },
         "taste": {
-          "0.1": 0.1429,
-          "0.2": 0.2041,
-          "0.3": 0.3061
+          "0.1": 0.1224,
+          "0.2": 0.2245,
+          "0.3": 0.3265
         }
       },
       "vlm": {
         "calls": 24,
-        "delivered_seen_actual": 3,
-        "delivered_seen_if_taste_chose": 0.0
+        "delivered_seen_actual": 3
       },
       "folded": {
         "pipeline": {
@@ -1862,12 +1831,12 @@
         },
         "taste": {
           "exact": {
-            "0.05": 0.0612,
+            "0.05": 0.0816,
             "0.1": 0.1429,
             "0.2": 0.2449
           },
           "moment": {
-            "0.05": 0.102,
+            "0.05": 0.1224,
             "0.1": 0.2245,
             "0.2": 0.3878
           }
@@ -1887,20 +1856,19 @@
           "0.3": 0.4545
         },
         "pipeline": {
-          "0.1": 0.7301,
-          "0.2": 0.7602,
-          "0.3": 0.7902
+          "0.1": 0.7273,
+          "0.2": 0.7631,
+          "0.3": 0.8094
         },
         "taste": {
-          "0.1": 0.7273,
-          "0.2": 0.8182,
-          "0.3": 0.8182
+          "0.1": 0.6364,
+          "0.2": 0.7273,
+          "0.3": 0.7273
         }
       },
       "vlm": {
         "calls": 48,
-        "delivered_seen_actual": 8,
-        "delivered_seen_if_taste_chose": 0.0
+        "delivered_seen_actual": 8
       },
       "folded": {
         "pipeline": {
@@ -1917,13 +1885,13 @@
         },
         "taste": {
           "exact": {
-            "0.05": 0.7273,
-            "0.1": 0.8182,
+            "0.05": 0.6364,
+            "0.1": 0.7273,
             "0.2": 1.0
           },
           "moment": {
-            "0.05": 0.7273,
-            "0.1": 0.8182,
+            "0.05": 0.6364,
+            "0.1": 0.7273,
             "0.2": 1.0
           }
         }

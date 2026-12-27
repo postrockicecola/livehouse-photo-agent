@@ -451,10 +451,12 @@ def apply_stage3_candidates_gating(
     *,
     config: Dict[str, Any],
     batch_input_scale_n: int | None = None,
+    priority: Mapping[str, float] | None = None,
 ) -> tuple[list[Dict[str, Any]], list[Dict[str, Any]], Dict[str, Any]]:
     """
     ``coverage_budget`` uses one budget across the whole eligible pool with burst caps
     and independent admission lanes. Explicit pipeline modes supply its budget ratio.
+    ``priority`` (file_name -> score) optionally reorders its quality lane.
 
     Legacy admission after Stage 2 passes: ``stage3_threshold`` (0–1 normalized)
     then optional ``top_k_ratio`` slice on the remaining pool (sorted best-first).
@@ -493,6 +495,7 @@ def apply_stage3_candidates_gating(
             mode_ratio=(ratio if ratio is not None else 1.0) if gating_meta.get("pipeline_mode") else None,
             mode=gating_meta.get("pipeline_mode"),
             seconds_per_image=_stage3_estimated_seconds_per_image(config),
+            priority=priority,
         )
     if str(gating_meta.get("gating_source") or "") == "delivery_mode":
         dyn_on = bool(sg.get("dynamic_batch_gating", False))

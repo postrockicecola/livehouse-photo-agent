@@ -14,23 +14,23 @@ The ground truth is one photographer's real archive: **37 shows, 66,056 frames, 
 
 I replayed the pipeline against what was actually delivered. Each show is ranked by a model trained only on earlier dates. Settings were chosen on shows before August 2026; the numbers below are the 14 shows after that (27,413 frames, 1,322 delivered).
 
-**1. The VLM was looking at the wrong photos.** Across the 30 replayed shows, the VLM scored 831 frames and only 49 of the 1,980 delivered photos were among them (2.5%, when it saw 1.5% of all frames). On the holdout shows, letting the taste model choose the same number of frames would have covered **86 delivered photos instead of 35**.
+**1. The VLM was looking at the wrong photos.** Across the 30 replayed shows, the VLM scored 831 frames and only 49 of the 1,980 delivered photos were among them (2.5%, when it saw 1.5% of all frames).
 
-**2. Taste is learnable, and the gain is modest.** In the Gallery's default view (one frame per burst), share of delivered moments found:
+**2. Taste now picks what the VLM sees.** I replayed the current admission rule, which spends about 20% of frames, with and without taste. Both arms make exactly the same number of VLM calls:
 
-| Frames viewed | Pipeline score | Learned taste | Difference (95% CI) |
+| Admitted to the VLM | Heuristic order | Learned taste | Difference (95% CI) |
 |---|---:|---:|---|
-| top 5% | 33.5% | **36.9%** | +3.4 pts (1.1 to 5.9) |
-| top 10% | 53.3% | **56.9%** | +3.6 pts (0.1 to 7.8) |
-| top 20% | 76.6% | 76.3% | no difference |
+| Delivered moments (any frame of the burst) | 50.3% | **55.1%** | +4.8 pts (1.6 to 8.0) |
+| The exact delivered frame | 32.4% | 33.2% | not significant |
 
-Ranking every frame without folding bursts, the gain at 20% is +6.6 pts (2.8 to 10.8).
+It helped on 11 of 14 shows. As a Gallery sort, the same model finds 2.9 pts more delivered moments in the top 5% of frames (0.1 to 5.7). By the top 10% the gain is no longer significant, and at 20% it is gone.
 
 **3. The interface biases its own training data.** My first version let taste also pick the frame that represents each burst. It won without folding and lost by 5.9 pts with it. The Gallery only shows the pipeline's favourite of each burst, so that is the frame that gets exported. The shipped version splits the decision: taste orders the moments, the pipeline picks the frame.
 
-Everything comes from one command and lands in [`reports/taste/replay.json`](reports/taste/replay.json), including per-show results:
+Both reports are reproducible and include per-show results: [`admission.json`](reports/taste/admission.json) and [`replay.json`](reports/taste/replay.json).
 
 ```bash
+python -m taste.admission_replay --archive /path/to/Livehouse_Archive
 python -m taste.replay --archive /path/to/Livehouse_Archive
 ```
 
@@ -42,8 +42,7 @@ python -m taste.replay --archive /path/to/Livehouse_Archive
 flowchart LR
     A[Card: RAW + previews] --> B[OpenCV gates]
     B --> C[Taste ranking]
-    B --> D[VLM on a budget]
-    C --> E[Gallery review]
+    C --> D[VLM on a budget]
     D --> E
     E --> F[Export]
     F -->|delivered or not| G[(Taste model)]
@@ -55,7 +54,15 @@ flowchart LR
 - **Learning**: a ridge classifier. Each show adds one matrix to a running sum, so a new show needs no GPU training and no pass over old photos. Refitting on all 37 shows takes about a second once embeddings are cached.
 - **Cost**: CLIP embedding runs at roughly 100 to 165 frames per second on an M4.
 
-Rank a new show, then choose **我的口味** in the Gallery:
+Train once, and again after exporting a show. Every analysis then uses the model to choose VLM candidates:
+
+```bash
+python -m taste.train --archive /path/to/Livehouse_Archive
+```
+
+Only the quality lane, 80% of the budget, follows taste. The rest still goes to coverage, ambiguous and random frames, so the model keeps seeing photos it would not have picked. With no model, or if scoring fails, admission falls back to the heuristic order. Turn it off with `stage3_gating.candidate_selection.taste.enabled`.
+
+To sort an analyzed show in the Gallery, rank it and choose **我的口味**:
 
 ```bash
 python -m taste.rank --archive /path/to/Livehouse_Archive --show 2026-12-05
@@ -65,8 +72,8 @@ python -m taste.rank --archive /path/to/Livehouse_Archive --show 2026-12-05
 
 - One photographer. This shows the method works on this archive, not that the model transfers.
 - Labels carry the exposure bias above. Removing it needs shows reviewed in random or capture order.
-- The VLM coverage numbers mostly describe an older admission rule. Since November the pipeline sends about 20% of eligible frames to the VLM, and only one sizeable delivered show has used that rule so far.
-- Taste drives Gallery order only. It does not choose VLM candidates in production yet.
+- The gain on VLM candidates is a replay against past exports. It has not yet been measured on a show that was shot, admitted by taste, reviewed and delivered.
+- The holdout shows have now been used for more than one comparison. The next honest test needs new shows.
 
 ---
 

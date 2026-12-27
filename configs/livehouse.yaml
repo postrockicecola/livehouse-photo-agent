@@ -303,6 +303,9 @@ processing:
       burst_hash_distance: 10
       coverage_time_bins: 24
       lane_weights: {quality: 0.80, coverage: 0.10, ambiguous: 0.07, exploration: 0.03}
+      # Order the quality lane by taste learned from past exports (same budget, other lanes untouched).
+      # Without a trained model (python -m taste.train) it falls back to the heuristic order.
+      taste: {enabled: true, model_path: .runtime/taste/model.npz}
     # Explicit pipeline_mode uses its ratio as the single budget (without the floors above).
     # Legacy strategy settings:
     dynamic_batch_gating: true        # scale top-k by job size + distribution-based threshold

@@ -10,13 +10,12 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import numpy as np
-
 from taste.embed import show_embeddings
 from taste.labels import load_show, load_shows
-from taste.model import TasteModel, show_features
-from taste.replay import CACHE, MIN_HISTORY
+from taste.model import show_features
+from taste.replay import MIN_HISTORY
 from taste.scores import write_taste_scores
+from taste.train import CACHE, fit
 
 
 def rank_show(archive: Path, key: str, cache: Path = CACHE) -> Path:
@@ -26,10 +25,7 @@ def rank_show(archive: Path, key: str, cache: Path = CACHE) -> Path:
     history = [s for s in load_shows(archive) if s.date < target.date]
     if len(history) < MIN_HISTORY:
         raise SystemExit(f"need {MIN_HISTORY} earlier delivered shows, found {len(history)}")
-    model = TasteModel()
-    for show in history:
-        x = show_features(show, show_embeddings(show, cache))
-        model.update(show.key, x, np.array([f in show.delivered for f in show.frames]))
+    model = fit(history, "overall", cache)
     raw = model.score(show_features(target, show_embeddings(target, cache)))
     scores = {stem: round(float(v), 6) for stem, v in zip(target.frames, raw)}
     return write_taste_scores(target.previews_dir, scores, learned_from=model.shows)

@@ -4,8 +4,11 @@ import json
 import numpy as np
 import pytest
 
+from services.processor.pipeline_image_ops import apply_stage3_candidates_gating
 from services.result_service import load_gallery_page
+from taste import embed as embed_mod
 from taste import replay as replay_mod
+from taste.admission import taste_priority
 from taste.labels import Show, load_show
 from taste.model import EMBED_DIM, N_FEATURES, TasteModel, features
 from taste.replay import hits_at, recall_at, replay
@@ -38,7 +41,27 @@ def test_labels_come_from_exports_and_separate_vlm_from_heuristics(tmp_path):
     assert show.frames == stems  # rendered variants are not frames
     assert show.delivered == {"DSC00002"}
     assert show.vlm_seen == {"DSC00002", "DSC00003"}
-    assert show.scores["DSC00003"] == {"overall": 70.0, "laplacian": 5.0}
+    assert show.scores["DSC00003"] == {"overall": 70.0, "heuristic": None, "laplacian": 5.0}
+
+
+def test_scores_split_gallery_order_from_pre_vlm_heuristic(tmp_path):
+    rows = [
+        {"file": "DSC00001.jpg", "overall_score": 0, "score_status": "unscored", "candidate_priority": 88.0},
+        {"file": "DSC00002.jpg", "overall_score": 0, "score_status": "rejected", "candidate_priority": 95.0},
+        {"file": "DSC00003.jpg", "overall_score": 50, "score_status": "scored", "score_source": "vlm_fast"},
+        {"file": "DSC00004.jpg", "overall_score": 0, "score_status": "unscored", "candidate_priority": 60.0},
+    ]
+    stems = [r["file"][:8] for r in rows]
+    show_dir = _write_show(tmp_path, "2026-01-01", frames=stems, exported=[], rows=rows)
+    staged = show_dir / "Previews" / ".luma_pipeline_staged"
+    staged.mkdir()
+    (staged / "eligible_after_stage2.jsonl").write_text(
+        json.dumps({"file_name": "DSC00003.jpg", "tech_score": 100, "fast_score": 50}) + "\n"
+    )
+    scores = load_show(show_dir).scores
+    assert [scores[s]["heuristic"] for s in stems] == [88.0, 95.0, 80.0, 60.0]
+    by_overall = sorted(stems, key=lambda s: scores[s]["overall"], reverse=True)
+    assert by_overall == ["DSC00003", "DSC00001", "DSC00004", "DSC00002"]
 
 
 @pytest.mark.parametrize("n", [1, 2, 3, 12])
@@ -135,3 +158,69 @@ def test_corrupt_scores_fall_back(tmp_path):
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "taste_scores.json").write_text("[1]")
     assert read_taste_scores(tmp_path) is None
+
+
+def _stage2_rows(n=100):
+    return [
+        {
+            "file_name": f"DSC{i:05d}.jpg", "tech_score": 90 - i / 10, "fast_score": 80,
+            "phash": 0, "debug_info": {"laplacian_var": 100.0},
+        }
+        for i in range(n)
+    ]
+
+
+def _gating_config(model_path, **taste):
+    selection = {
+        "budget_ratio": 0.2, "min_candidates": 0, "group_budget_ratio": 0,
+        "taste": {"enabled": True, "model_path": str(model_path), **taste},
+    }
+    return {"processing": {"stage3_gating": {"strategy": "coverage_budget", "candidate_selection": selection}}}
+
+
+def test_priority_reorders_only_the_quality_lane_within_the_same_budget():
+    rows, config = _stage2_rows(), _gating_config("unused")
+    base, _, base_diag = apply_stage3_candidates_gating(rows, config=config)
+    liked = {r["file_name"]: float(i) for i, r in enumerate(rows)}  # the reverse of the heuristic
+    kept, skipped, diag = apply_stage3_candidates_gating(rows, config=config, priority=liked)
+    assert len(kept) == len(base) == 20 and len(skipped) == 80
+    assert diag["lane_quotas"] == base_diag["lane_quotas"]
+    assert (base_diag["quality_ranker"], diag["quality_ranker"]) == ("heuristic", "taste")
+    names = {r["file_name"] for r in kept}
+    assert {r["file_name"] for r in rows[-16:]} <= names  # quality lane = 80% of 20
+
+    partial = {rows[0]["file_name"]: 1.0}  # incomplete scores must not half-rank a show
+    kept, _, diag = apply_stage3_candidates_gating(rows, config=config, priority=partial)
+    assert kept == base and diag["quality_ranker"] == "heuristic"
+
+
+def test_taste_priority_scores_rows_and_falls_back_on_any_failure(tmp_path, monkeypatch):
+    emb, delivered = _synthetic(1, n=100)
+    model = TasteModel()
+    model.update("2026-01-01", features(emb, np.full(100, np.nan), np.full(100, np.nan)), delivered)
+    path = tmp_path / "model.npz"
+    rows, config = _stage2_rows(), _gating_config(path)
+    assert taste_priority(rows, tmp_path, config) is None  # not trained yet
+    model.save(path)
+
+    seen = []
+
+    def encode(paths):
+        seen.extend(p.name for p in paths)
+        return emb
+
+    monkeypatch.setattr(embed_mod, "encode_isolated", encode)
+    scores = taste_priority(rows[::-1], tmp_path, config)
+    assert seen == [r["file_name"] for r in rows]  # capture order, whatever order rows arrive in
+    top = sorted(scores, key=scores.get, reverse=True)[:20]
+    assert len({int(n[3:8]) for n in top} & set(np.flatnonzero(delivered))) >= 15
+
+    assert taste_priority(rows, tmp_path, _gating_config(path, enabled=False)) is None
+    config["processing"]["score_all_images"] = True
+    assert taste_priority(rows, tmp_path, config) is None
+
+    def broken(paths):
+        raise RuntimeError("no GPU")
+
+    monkeypatch.setattr(embed_mod, "encode_isolated", broken)
+    assert taste_priority(rows, tmp_path, _gating_config(path)) is None

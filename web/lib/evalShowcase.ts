@@ -136,17 +136,20 @@ export const QUALITY_COST_POINTS = [
 
 /* Numbers below are sourced from reports/eval/* — do not invent latency/cost. */
 
-/** Walk-forward replay on real deliveries. Copied from reports/taste/replay.json → holdout. */
+/** Walk-forward replay on real deliveries. Copied from reports/taste/*.json → holdout. */
 export const TASTE_REPLAY = {
   shows: 14,
   frames: 27413,
   delivered: 1322,
-  reportPath: "reports/taste/replay.json",
-  /** Delivered moments found in the top 5 / 10 / 20% of the burst-folded Gallery. */
-  moments: [
-    { ranker: "原流水线分", at: [0.3354, 0.5334, 0.7664] },
-    { ranker: "学到的口味", at: [0.3693, 0.5694, 0.7626] },
-  ],
-  gainAt10: { mean: 0.0361, ci95: [0.0006, 0.0779], showsImproved: 9 },
-  vlm: { calls: 673, deliveredSeenActual: 35, deliveredSeenIfTasteChose: 86 },
+  reportPath: "reports/taste/admission.json · reports/taste/replay.json",
+  /** Same admission rule and same number of VLM calls in both arms. */
+  admission: {
+    vlmCalls: 5394,
+    rows: [
+      { label: "交付瞬间（连拍中任意一张）", heuristic: 0.503, taste: 0.551 },
+      { label: "交付的那一张", heuristic: 0.3241, taste: 0.3324 },
+    ],
+    momentGain: { mean: 0.048, ci95: [0.0155, 0.0796], showsImproved: 11 },
+  },
+  galleryTop5: { pipeline: 0.3354, taste: 0.3642 },
 } as const;

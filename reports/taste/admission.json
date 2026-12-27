@@ -1,0 +1,483 @@
+{
+  "schema_version": "taste_admission.v1",
+  "protocol": {
+    "rule": "coverage_budget from configs/livehouse.yaml, identical VLM call count in both arms",
+    "split": "train on strictly earlier dates; design fixed on dev shows, holdout run once",
+    "moment": "an admitted frame is within pHash distance 10 of the delivered one",
+    "known_bias": "holdout shows were already used to report the Gallery ranking"
+  },
+  "dev": {
+    "shows": 10,
+    "frames": 10981,
+    "delivered": 284,
+    "vlm_calls": 2135,
+    "delivered_admitted_heuristic": 95,
+    "delivered_admitted_taste": 109,
+    "moment": {
+      "heuristic": 0.4875,
+      "taste": 0.5716,
+      "taste_minus_heuristic": {
+        "mean": 0.0841,
+        "ci95": [
+          0.0131,
+          0.1524
+        ],
+        "shows_improved": 7
+      }
+    },
+    "exact": {
+      "heuristic": 0.3267,
+      "taste": 0.3991,
+      "taste_minus_heuristic": {
+        "mean": 0.0725,
+        "ci95": [
+          0.0096,
+          0.1406
+        ],
+        "shows_improved": 5
+      }
+    }
+  },
+  "holdout": {
+    "shows": 14,
+    "frames": 27413,
+    "delivered": 1322,
+    "vlm_calls": 5394,
+    "delivered_admitted_heuristic": 357,
+    "delivered_admitted_taste": 401,
+    "moment": {
+      "heuristic": 0.503,
+      "taste": 0.551,
+      "taste_minus_heuristic": {
+        "mean": 0.048,
+        "ci95": [
+          0.0155,
+          0.0796
+        ],
+        "shows_improved": 11
+      }
+    },
+    "exact": {
+      "heuristic": 0.3241,
+      "taste": 0.3324,
+      "taste_minus_heuristic": {
+        "mean": 0.0083,
+        "ci95": [
+          -0.0421,
+          0.0469
+        ],
+        "shows_improved": 8
+      }
+    }
+  },
+  "per_show": [
+    {
+      "show": "2026-05-24",
+      "split": "dev",
+      "frames": 901,
+      "delivered": 53,
+      "vlm_calls": 181,
+      "heuristic": {
+        "delivered_admitted": 21,
+        "exact": 0.3962,
+        "moment": 0.5849
+      },
+      "taste": {
+        "delivered_admitted": 21,
+        "exact": 0.3962,
+        "moment": 0.5849
+      }
+    },
+    {
+      "show": "2026-05-24",
+      "split": "dev",
+      "frames": 573,
+      "delivered": 12,
+      "vlm_calls": 112,
+      "heuristic": {
+        "delivered_admitted": 5,
+        "exact": 0.4167,
+        "moment": 0.5833
+      },
+      "taste": {
+        "delivered_admitted": 8,
+        "exact": 0.6667,
+        "moment": 0.8333
+      }
+    },
+    {
+      "show": "2026-05-28",
+      "split": "dev",
+      "frames": 1049,
+      "delivered": 16,
+      "vlm_calls": 203,
+      "heuristic": {
+        "delivered_admitted": 3,
+        "exact": 0.1875,
+        "moment": 0.25
+      },
+      "taste": {
+        "delivered_admitted": 7,
+        "exact": 0.4375,
+        "moment": 0.5
+      }
+    },
+    {
+      "show": "2026-06-05",
+      "split": "dev",
+      "frames": 887,
+      "delivered": 12,
+      "vlm_calls": 176,
+      "heuristic": {
+        "delivered_admitted": 6,
+        "exact": 0.5,
+        "moment": 0.5833
+      },
+      "taste": {
+        "delivered_admitted": 6,
+        "exact": 0.5,
+        "moment": 0.5
+      }
+    },
+    {
+      "show": "2026-06-06",
+      "split": "dev",
+      "frames": 1294,
+      "delivered": 52,
+      "vlm_calls": 258,
+      "heuristic": {
+        "delivered_admitted": 22,
+        "exact": 0.4231,
+        "moment": 0.5769
+      },
+      "taste": {
+        "delivered_admitted": 22,
+        "exact": 0.4231,
+        "moment": 0.6923
+      }
+    },
+    {
+      "show": "2026-06-12",
+      "split": "dev",
+      "frames": 1323,
+      "delivered": 26,
+      "vlm_calls": 263,
+      "heuristic": {
+        "delivered_admitted": 11,
+        "exact": 0.4231,
+        "moment": 0.5
+      },
+      "taste": {
+        "delivered_admitted": 9,
+        "exact": 0.3462,
+        "moment": 0.5385
+      }
+    },
+    {
+      "show": "2026-06-19",
+      "split": "dev",
+      "frames": 1099,
+      "delivered": 29,
+      "vlm_calls": 220,
+      "heuristic": {
+        "delivered_admitted": 9,
+        "exact": 0.3103,
+        "moment": 0.3448
+      },
+      "taste": {
+        "delivered_admitted": 9,
+        "exact": 0.3103,
+        "moment": 0.4483
+      }
+    },
+    {
+      "show": "2026-07-08",
+      "split": "dev",
+      "frames": 1444,
+      "delivered": 30,
+      "vlm_calls": 254,
+      "heuristic": {
+        "delivered_admitted": 9,
+        "exact": 0.3,
+        "moment": 0.5
+      },
+      "taste": {
+        "delivered_admitted": 12,
+        "exact": 0.4,
+        "moment": 0.6333
+      }
+    },
+    {
+      "show": "2026-07-10",
+      "split": "dev",
+      "frames": 1564,
+      "delivered": 32,
+      "vlm_calls": 307,
+      "heuristic": {
+        "delivered_admitted": 7,
+        "exact": 0.2188,
+        "moment": 0.4062
+      },
+      "taste": {
+        "delivered_admitted": 12,
+        "exact": 0.375,
+        "moment": 0.5312
+      }
+    },
+    {
+      "show": "2026-07-29",
+      "split": "dev",
+      "frames": 847,
+      "delivered": 22,
+      "vlm_calls": 161,
+      "heuristic": {
+        "delivered_admitted": 2,
+        "exact": 0.0909,
+        "moment": 0.5455
+      },
+      "taste": {
+        "delivered_admitted": 3,
+        "exact": 0.1364,
+        "moment": 0.4545
+      }
+    },
+    {
+      "show": "2026-08-08",
+      "split": "holdout",
+      "frames": 4218,
+      "delivered": 172,
+      "vlm_calls": 836,
+      "heuristic": {
+        "delivered_admitted": 52,
+        "exact": 0.3023,
+        "moment": 0.564
+      },
+      "taste": {
+        "delivered_admitted": 56,
+        "exact": 0.3256,
+        "moment": 0.6337
+      }
+    },
+    {
+      "show": "2026-08-15",
+      "split": "holdout",
+      "frames": 4034,
+      "delivered": 272,
+      "vlm_calls": 790,
+      "heuristic": {
+        "delivered_admitted": 35,
+        "exact": 0.1287,
+        "moment": 0.2316
+      },
+      "taste": {
+        "delivered_admitted": 62,
+        "exact": 0.2279,
+        "moment": 0.3934
+      }
+    },
+    {
+      "show": "2026-08-23",
+      "split": "holdout",
+      "frames": 4480,
+      "delivered": 95,
+      "vlm_calls": 882,
+      "heuristic": {
+        "delivered_admitted": 36,
+        "exact": 0.3789,
+        "moment": 0.8211
+      },
+      "taste": {
+        "delivered_admitted": 34,
+        "exact": 0.3579,
+        "moment": 0.8526
+      }
+    },
+    {
+      "show": "2026-08-26",
+      "split": "holdout",
+      "frames": 3018,
+      "delivered": 103,
+      "vlm_calls": 603,
+      "heuristic": {
+        "delivered_admitted": 37,
+        "exact": 0.3592,
+        "moment": 0.5534
+      },
+      "taste": {
+        "delivered_admitted": 42,
+        "exact": 0.4078,
+        "moment": 0.6796
+      }
+    },
+    {
+      "show": "2026-08-28",
+      "split": "holdout",
+      "frames": 1504,
+      "delivered": 40,
+      "vlm_calls": 282,
+      "heuristic": {
+        "delivered_admitted": 12,
+        "exact": 0.3,
+        "moment": 0.7
+      },
+      "taste": {
+        "delivered_admitted": 17,
+        "exact": 0.425,
+        "moment": 0.8
+      }
+    },
+    {
+      "show": "2026-10-02",
+      "split": "holdout",
+      "frames": 1362,
+      "delivered": 51,
+      "vlm_calls": 259,
+      "heuristic": {
+        "delivered_admitted": 13,
+        "exact": 0.2549,
+        "moment": 0.3922
+      },
+      "taste": {
+        "delivered_admitted": 15,
+        "exact": 0.2941,
+        "moment": 0.4706
+      }
+    },
+    {
+      "show": "2026-10-02",
+      "split": "holdout",
+      "frames": 1228,
+      "delivered": 53,
+      "vlm_calls": 244,
+      "heuristic": {
+        "delivered_admitted": 19,
+        "exact": 0.3585,
+        "moment": 0.4906
+      },
+      "taste": {
+        "delivered_admitted": 21,
+        "exact": 0.3962,
+        "moment": 0.566
+      }
+    },
+    {
+      "show": "2026-10-02",
+      "split": "holdout",
+      "frames": 1156,
+      "delivered": 64,
+      "vlm_calls": 225,
+      "heuristic": {
+        "delivered_admitted": 30,
+        "exact": 0.4688,
+        "moment": 0.7031
+      },
+      "taste": {
+        "delivered_admitted": 30,
+        "exact": 0.4688,
+        "moment": 0.75
+      }
+    },
+    {
+      "show": "2026-10-02",
+      "split": "holdout",
+      "frames": 1046,
+      "delivered": 119,
+      "vlm_calls": 209,
+      "heuristic": {
+        "delivered_admitted": 39,
+        "exact": 0.3277,
+        "moment": 0.479
+      },
+      "taste": {
+        "delivered_admitted": 40,
+        "exact": 0.3361,
+        "moment": 0.5042
+      }
+    },
+    {
+      "show": "2026-10-17",
+      "split": "holdout",
+      "frames": 604,
+      "delivered": 48,
+      "vlm_calls": 115,
+      "heuristic": {
+        "delivered_admitted": 13,
+        "exact": 0.2708,
+        "moment": 0.2917
+      },
+      "taste": {
+        "delivered_admitted": 12,
+        "exact": 0.25,
+        "moment": 0.2708
+      }
+    },
+    {
+      "show": "2026-10-17",
+      "split": "holdout",
+      "frames": 1375,
+      "delivered": 165,
+      "vlm_calls": 282,
+      "heuristic": {
+        "delivered_admitted": 43,
+        "exact": 0.2606,
+        "moment": 0.3212
+      },
+      "taste": {
+        "delivered_admitted": 43,
+        "exact": 0.2606,
+        "moment": 0.3273
+      }
+    },
+    {
+      "show": "2026-10-31",
+      "split": "holdout",
+      "frames": 1625,
+      "delivered": 80,
+      "vlm_calls": 324,
+      "heuristic": {
+        "delivered_admitted": 10,
+        "exact": 0.125,
+        "moment": 0.3
+      },
+      "taste": {
+        "delivered_admitted": 14,
+        "exact": 0.175,
+        "moment": 0.3625
+      }
+    },
+    {
+      "show": "2026-11-06",
+      "split": "holdout",
+      "frames": 1234,
+      "delivered": 49,
+      "vlm_calls": 246,
+      "heuristic": {
+        "delivered_admitted": 9,
+        "exact": 0.1837,
+        "moment": 0.2857
+      },
+      "taste": {
+        "delivered_admitted": 9,
+        "exact": 0.1837,
+        "moment": 0.2857
+      }
+    },
+    {
+      "show": "2026-12-05",
+      "split": "holdout",
+      "frames": 529,
+      "delivered": 11,
+      "vlm_calls": 97,
+      "heuristic": {
+        "delivered_admitted": 9,
+        "exact": 0.8182,
+        "moment": 0.9091
+      },
+      "taste": {
+        "delivered_admitted": 6,
+        "exact": 0.5455,
+        "moment": 0.8182
+      }
+    }
+  ]
+}

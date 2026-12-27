@@ -1,7 +1,11 @@
 """Per-show CLIP embedding cache (local only; embeddings of real people stay off git)."""
 from __future__ import annotations
 
+import json
 import logging
+import subprocess
+import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -76,3 +80,26 @@ def show_embeddings(show: Show, cache_dir: Path, encoder: ClipEncoder | None = N
     cache_dir.mkdir(parents=True, exist_ok=True)
     np.savez(path, frames=np.array(show.frames), emb=emb)
     return emb
+
+
+def encode_isolated(paths: list[Path]) -> np.ndarray:
+    """Encode in a child process and return its memory afterwards.
+
+    Celery forks its workers, and Metal can abort a forked process outright. An abort in the
+    child surfaces here as CalledProcessError instead of killing the analyze job.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "emb.npy"
+        subprocess.run(
+            [sys.executable, "-m", "taste.embed", str(out)],
+            input=json.dumps([str(p) for p in paths]),
+            text=True,
+            check=True,
+            cwd=Path(__file__).resolve().parents[1],
+            timeout=120 + 0.2 * len(paths),
+        )
+        return np.load(out)
+
+
+if __name__ == "__main__":
+    np.save(sys.argv[1], ClipEncoder().encode([Path(p) for p in json.load(sys.stdin)]))
