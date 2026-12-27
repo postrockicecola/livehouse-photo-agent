@@ -5,7 +5,7 @@ import json
 import time
 from typing import Any, Callable
 
-from services.agent.conversation import _parse_tool_call
+from services.agent.tool_protocol import parse_tool_call
 
 
 def approx_tokens(value: Any) -> int:
@@ -44,7 +44,7 @@ class InstrumentedChat:
             output = self._chat_fn(messages)
             call["output"] = _clip(output)
             call["completion_tokens"] = approx_tokens(output)
-            decision = _parse_tool_call(output)
+            decision = parse_tool_call(output)
             call["planner_output"] = decision
             call["ok"] = True
             return output

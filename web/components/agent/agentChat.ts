@@ -42,6 +42,9 @@ export type AgentChatRequest = {
   selected_files?: string[] | null;
 };
 
+/** Fired in this tab when the Gallery focus changes (``storage`` only fires across tabs). */
+export const GALLERY_FOCUS_EVENT = "luma:gallery-focus-changed";
+
 const FOCUS_FILE_KEY = "luma.gallery_focus_file";
 const SELECTED_FILES_KEY = "luma.gallery_selected_files";
 
@@ -89,8 +92,7 @@ export function writeGalleryFocusContext(opts: {
       if (list.length) sessionStorage.setItem(SELECTED_FILES_KEY, JSON.stringify(list));
       else sessionStorage.removeItem(SELECTED_FILES_KEY);
     }
-    // Same-tab listeners (ChatDock) — ``storage`` only fires across tabs.
-    window.dispatchEvent(new CustomEvent("luma:gallery-focus-changed"));
+    window.dispatchEvent(new CustomEvent(GALLERY_FOCUS_EVENT));
   } catch {
     /* ignore quota / private mode */
   }

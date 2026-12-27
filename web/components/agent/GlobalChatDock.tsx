@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ChatDock } from "@/components/agent/ChatDock";
 import { getApiBase } from "@/lib/apiBase";
+import { onGalleryAction, requestVibePreviewOnGallery } from "@/lib/galleryActions";
 import {
   STUDIO_FIND_PROMPTS,
   STUDIO_SELECT_PROMPTS,
@@ -12,8 +13,6 @@ import {
 import { isShowcaseClient } from "@/lib/showcase";
 
 const API_BASE = getApiBase();
-
-const OPEN_VIBE_PREVIEW_KEY = "luma.open_vibe_preview";
 
 const SHOWCASE_PROMPT_STAGES = {
   select: STUDIO_SELECT_PROMPTS,
@@ -67,28 +66,17 @@ export function GlobalChatDock() {
     return () => window.removeEventListener("focus", read);
   }, [pathname]);
 
-  useEffect(() => {
-    const onAgentAction = (ev: Event) => {
-      const detail = (
-        ev as CustomEvent<{ action?: string; metadata?: Record<string, unknown> }>
-      ).detail;
-      if (String(detail?.action || "") !== "reload_vibe") return;
-      // Showcase Studio opens CSS grade locally — don't bounce to /gallery.
-      if (detail?.metadata?.showcase) return;
-      const sv = detail?.metadata?.session_vibe;
-      if (!sv || typeof sv !== "object") return;
-      if ((pathname || "").startsWith("/gallery")) return;
-      try {
-        sessionStorage.setItem(OPEN_VIBE_PREVIEW_KEY, "1");
-      } catch {
-        /* ignore */
-      }
-      router.push("/gallery");
-    };
-    window.addEventListener("luma:gallery-agent-action", onAgentAction as EventListener);
-    return () =>
-      window.removeEventListener("luma:gallery-agent-action", onAgentAction as EventListener);
-  }, [pathname, router]);
+  useEffect(
+    () =>
+      onGalleryAction(({ action, metadata }) => {
+        if (action !== "reload_vibe") return;
+        // Showcase Studio opens CSS grade locally — don't bounce to /gallery.
+        if (metadata.showcase || !metadata.session_vibe || onGallery) return;
+        requestVibePreviewOnGallery();
+        router.push("/gallery");
+      }),
+    [onGallery, router],
+  );
 
   if (!showChatOnPath(pathname)) return null;
 

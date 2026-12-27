@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from services.agent.conversation import _parse_tool_call
+from services.agent.tool_protocol import parse_tool_call
 from services.agent.groundedness import extract_file_mentions, normalize_file_key
 
 
@@ -136,7 +136,7 @@ def score_case(
         elif exp["pref_key"] not in prefs:
             reasons.append(f"pref {exp['pref_key']} not saved")
 
-    json_leak = _parse_tool_call(reply or "") is not None
+    json_leak = parse_tool_call(reply or "") is not None
     if exp.get("reply_must_not_json", True) and json_leak:
         reasons.append("reply still looks like tool JSON")
 

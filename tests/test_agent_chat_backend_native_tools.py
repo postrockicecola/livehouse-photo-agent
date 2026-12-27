@@ -11,7 +11,7 @@ from services.agent.chat_backend import (
     native_tools_enabled,
     normalize_native_tool_calls,
 )
-from services.agent.conversation import _parse_tool_call
+from services.agent.tool_protocol import parse_tool_call
 
 
 def test_native_tools_enabled_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -75,7 +75,7 @@ def test_content_bridge_roundtrips_parse_tool_call() -> None:
         ],
     }
     text = content_from_assistant_message(msg)
-    parsed = _parse_tool_call(text)
+    parsed = parse_tool_call(text)
     assert parsed == {
         "tool": "gallery_search",
         "args": {"exclude_trash": True, "limit": 10},
@@ -86,7 +86,7 @@ def test_content_falls_back_to_text_when_no_tool_calls() -> None:
     assert content_from_assistant_message({"content": "  hello  ", "tool_calls": []}) == "hello"
     # Malformed JSON in content is left as-is (parse layer decides).
     raw = content_from_assistant_message({"content": "not a tool"})
-    assert _parse_tool_call(raw) is None
+    assert parse_tool_call(raw) is None
 
 
 def test_content_bridge_packs_multiple_native_calls() -> None:
@@ -99,7 +99,7 @@ def test_content_bridge_packs_multiple_native_calls() -> None:
         ]
     }
     text = content_from_assistant_message(msg)
-    parsed = _parse_tool_call(text)
+    parsed = parse_tool_call(text)
     assert parsed is not None
     assert parsed["tool"] == MULTI_TOOL
     expanded = expand_tool_calls(parsed)

@@ -6,7 +6,7 @@ import json
 import pytest
 
 from services.agent.chat_backend import content_from_assistant_message
-from services.agent.conversation import _parse_tool_call
+from services.agent.tool_protocol import parse_tool_call
 
 _TABLE: list[tuple[str, str, dict | None]] = [
     (
@@ -70,7 +70,7 @@ _TABLE: list[tuple[str, str, dict | None]] = [
 @pytest.mark.parametrize("case_id,raw,expect", _TABLE, ids=[t[0] for t in _TABLE])
 def test_parse_tool_call_table(case_id: str, raw: str, expect: dict | None) -> None:
     _ = case_id
-    assert _parse_tool_call(raw) == expect
+    assert parse_tool_call(raw) == expect
 
 
 def test_native_bridge_roundtrip_single_call() -> None:
@@ -87,7 +87,7 @@ def test_native_bridge_roundtrip_single_call() -> None:
         ],
     }
     bridged = content_from_assistant_message(msg)
-    assert _parse_tool_call(bridged) == {
+    assert parse_tool_call(bridged) == {
         "tool": "gallery_search",
         "args": {"query": "鼓手", "limit": 3},
     }
@@ -103,7 +103,7 @@ def test_native_bridge_packs_multiple_tool_calls() -> None:
         ]
     }
     bridged = content_from_assistant_message(msg)
-    parsed = _parse_tool_call(bridged)
+    parsed = parse_tool_call(bridged)
     assert parsed is not None
     assert parsed["tool"] == MULTI_TOOL
     assert [c["tool"] for c in expand_tool_calls(parsed)] == [

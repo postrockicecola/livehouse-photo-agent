@@ -7,50 +7,86 @@ Graph shape::
                   └→ decide → act → decide ⟲ → answer → END
                                 ↘ answer (plain / forced)
 
-This is the **production** path for :class:`ConversationalAgent`. The imperative
-loop in ``conversation.py`` is legacy opt-in only
-(``LIVEHOUSE_AGENT_RUNTIME=imperative``).
+This is the **production** path for :class:`ConversationalAgent`, which compiles the
+graph once per instance and acts as its :class:`ChatTurnHost`. The imperative loop in
+``conversation.py`` is legacy opt-in only (``LIVEHOUSE_AGENT_RUNTIME=imperative``).
 
-:class:`ConversationalAgent` compiles the graph once per instance and passes the
-compiled app into :func:`run_chat_turn` / :func:`iter_chat_turn_updates`.
+``answer`` only decides *what* the reply is built from (a ready text or a prompt); the
+agent runs the final completion, grounding and guardrails.
 """
 from __future__ import annotations
 
 import json
-import logging
 import os
-from typing import Any, Callable, Literal, Optional, TypedDict
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Iterator, Literal, Optional, Protocol, TypedDict
 
-logger = logging.getLogger(__name__)
+from services.agent.intent_router import route_gallery_intent
+from services.agent.skills.base import SkillResult
+from services.agent.specialists import assign_specialist, specialist_tool_names
+from services.agent.tool_protocol import (
+    MULTI_TOOL,
+    all_read_only,
+    expand_tool_calls,
+    looks_like_tool_intent,
+)
 
-# Imported lazily in compile to keep module import light for tests that only need helpers.
+NO_ANSWER_FALLBACK = (
+    "I gathered the data with the tools above but couldn't compose a final answer this "
+    "turn. Please rephrase your question or ask about a specific photo or metric."
+)
+_MAX_PARALLEL_TOOLS = 4
 
 
 class ChatTurnState(TypedDict, total=False):
     user_text: str
+    max_rounds: int
+    rounds_used: int
+    # plan
+    planned_route: Optional[dict[str, Any]]
+    specialist: str
+    recovery_reason: Optional[str]
+    # tool loop
     tool_calls: list[dict[str, Any]]
     observations: list[str]
     seen_keys: list[str]
-    rounds_used: int
-    max_rounds: int
     pending_call: Optional[dict[str, Any]]
-    raw_model: Optional[str]
-    direct_reply: Optional[str]
     force_answer: bool
-    defer_answer: bool  # stream path: prepare answer inputs, skip model finalize
-    reply: Optional[str]
+    # answer: a ready reply, or the prompt that produces it
+    direct_reply: Optional[str]
     answer_messages: Optional[list[dict[str, str]]]
-    done: bool
-    backend: str
-    selection_goal: Optional[dict[str, Any]]
-    planned_route: Optional[dict[str, Any]]
-    plan_rule_id: Optional[str]
-    plan_confidence: float
-    recovery_reason: Optional[str]
-    specialist: Optional[str]
 
 
-TurnHook = Callable[[dict[str, Any]], None]
+class ChatTurnHost(Protocol):
+    """What the graph needs from the agent that owns the conversation."""
+
+    memory: Any
+    skills: Any
+
+    def complete(self, messages: list[dict[str, Any]]) -> str: ...
+
+    def parse_tool_decision(self, raw: str) -> Optional[dict[str, Any]]: ...
+
+    def begin_plan(self, specialist: str, plan: Optional[dict[str, Any]]) -> None: ...
+
+    def execute_planned_route(
+        self, plan: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], list[str]]: ...
+
+    def prepare_tool_args(self, tool: str, args: dict[str, Any]) -> dict[str, Any]: ...
+
+    def run_skill(self, tool: str, args: dict[str, Any]) -> SkillResult: ...
+
+    def record_tool_decision(self, tool: str, args: dict[str, Any]) -> None: ...
+
+    def record_tool_result(self, tool: str, args: dict[str, Any], result: SkillResult) -> None: ...
+
+    def final_answer_messages(
+        self, user_text: str, observations: list[str]
+    ) -> list[dict[str, str]]: ...
+
+    def emit(self, event: dict[str, Any]) -> None: ...
+
 
 # answer() branch coverage checklist — keep in sync with tests marked
 # ``requires_langgraph`` in ``tests/test_agent_conversation_graph.py``.
@@ -60,7 +96,7 @@ ANSWER_BRANCH_CHECKLIST: tuple[dict[str, str], ...] = (
     {
         "id": "film_direct",
         "when": "this turn's tools are only apply_film_vibe / recommend_film_for_photo",
-        "path": "skill reply_zh → finalize (no PHOTO REFS / no extra model call)",
+        "path": "skill reply_zh as the direct reply (no PHOTO REFS / no extra model call)",
     },
     {
         "id": "lean_refs",
@@ -184,13 +220,25 @@ def tool_calls_are_film_only(tool_calls: list[dict[str, Any]] | None) -> bool:
     return bool(names) and all(name in FILM_GRADE_TOOLS for name in names)
 
 
+def film_tool_reply(tool_calls: list[dict[str, Any]] | None) -> Optional[str]:
+    """The film skills' own Chinese reply; weak models invent styles from history."""
+    if not tool_calls_are_film_only(tool_calls):
+        return None
+    for tc in reversed(tool_calls or []):
+        meta = tc.get("metadata") or {}
+        reply = meta.get("reply_zh") or meta.get("error")
+        if reply:
+            return str(reply)
+    return None
+
+
 def select_answer_branch(
     *,
     has_direct: bool,
     force: bool,
     tool_calls: list[dict[str, Any]] | None,
 ) -> AnswerBranchId:
-    """Pure branch picker for :func:`answer` — unit-testable without LangGraph runtime.
+    """Pure branch picker for the ``answer`` node — unit-testable without LangGraph runtime.
 
     Mirrors ``ANSWER_BRANCH_CHECKLIST``. Changing this without updating the
     checklist + ``requires_langgraph`` tests is a review smell.
@@ -221,594 +269,208 @@ def langgraph_available() -> bool:
         return False
 
 
-def compile_chat_turn_graph(
-    *,
-    chat_fn: Callable[[list[dict[str, str]]], str],
-    memory: Any,
-    skills: Any,
-    update_working_memory: Callable[[str, dict[str, Any], Any], None],
-    record_tool_decision: Callable[[str, dict[str, Any]], None],
-    record_tool_observation: Callable[[str, Any], None],
-    finalize: Callable[[str], str],
-    force_final_answer: Callable[[str, list[str]], str],
-    build_final_answer_messages: Callable[[str, list[str]], list[dict[str, str]]],
-    parse_tool_call: Callable[[str], Optional[dict[str, Any]]],
-    emit: Optional[TurnHook] = None,
-    no_answer_fallback: str,
-    looks_like_tool_intent: Optional[Callable[[str], bool]] = None,
-    merge_tool_args: Optional[Callable[[str, dict[str, Any]], dict[str, Any]]] = None,
-    execute_planned_route: Optional[
-        Callable[[dict[str, Any]], tuple[list[dict[str, Any]], list[str]]]
-    ] = None,
-    on_plan: Optional[Callable[[Optional[str], Optional[str]], None]] = None,
-):
-    """Compile the plan→decide/act→answer turn graph (closures bind one agent instance)."""
-    from langgraph.graph import END, START, StateGraph
+def tool_call_key(tool: str, args: dict[str, Any]) -> str:
+    return f"{tool}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
 
-    def _emit(ev: dict[str, Any]) -> None:
-        if emit is None:
-            return
-        try:
-            emit(ev)
-        except Exception:
-            logger.exception("chat turn emit failed")
 
-    def _toolish(text: str) -> bool:
-        if looks_like_tool_intent is None:
-            return False
-        try:
-            return bool(looks_like_tool_intent(text))
-        except Exception:
-            return False
+class _TurnNodes:
+    """Graph nodes, bound to one agent."""
 
-    def _emit_plan(payload: dict[str, Any]) -> dict[str, Any]:
-        if on_plan is not None:
-            try:
-                on_plan(payload.get("specialist"), payload.get("plan_rule_id"))
-            except Exception:
-                logger.exception("on_plan failed")
-        return payload
+    def __init__(self, host: ChatTurnHost) -> None:
+        self.host = host
 
-    def plan(state: ChatTurnState) -> dict[str, Any]:
+    def plan(self, state: ChatTurnState) -> dict[str, Any]:
         """Produce a candidate Gallery plan before any model tool decision."""
-        from services.agent.specialists import assign_specialist
+        text = state["user_text"]
+        match = route_gallery_intent(text) if self.host.skills is not None else None
+        planned = match.to_plan() if match else None
+        specialist = assign_specialist(text, planned_route=planned)
+        self.host.begin_plan(specialist, planned)
+        return {"planned_route": planned, "specialist": specialist}
 
-        user_text = str(state.get("user_text") or "")
-        if skills is None or execute_planned_route is None:
-            return _emit_plan(
-                {
-                    "selection_goal": None,
-                    "planned_route": None,
-                    "plan_rule_id": None,
-                    "plan_confidence": 0.0,
-                    "recovery_reason": None,
-                    "specialist": assign_specialist(user_text),
-                }
-            )
-        from services.agent.intent_router import route_gallery_intent
-
-        match = route_gallery_intent(user_text)
-        if match is None:
-            return _emit_plan(
-                {
-                    "selection_goal": None,
-                    "planned_route": None,
-                    "plan_rule_id": None,
-                    "plan_confidence": 0.0,
-                    "recovery_reason": None,
-                    "specialist": assign_specialist(user_text),
-                }
-            )
-        calls = [
-            {"tool": call.tool, "args": dict(call.args)}
-            for call in match.calls
-        ]
-        goal = None
-        if calls:
-            raw_goal = calls[0]["args"].get("selection_goal")
-            if isinstance(raw_goal, dict):
-                goal = dict(raw_goal)
-        planned = {
-            "rule_id": match.rule_id,
-            "calls": calls,
-            "select_after_search": match.select_after_search,
-            "confidence": float(match.confidence),
-        }
-        return _emit_plan(
-            {
-                "selection_goal": goal,
-                "planned_route": planned,
-                "plan_rule_id": match.rule_id,
-                "plan_confidence": float(match.confidence),
-                "recovery_reason": None,
-                "specialist": assign_specialist(user_text, planned_route=planned),
-            }
-        )
-
-    def route_after_plan(state: ChatTurnState) -> Literal["execute_plan", "decide"]:
-        confidence = float(state.get("plan_confidence") or 0.0)
-        if (
-            state.get("planned_route")
-            and execute_planned_route is not None
-            and confidence >= MIN_DIRECT_PLAN_CONFIDENCE
-        ):
-            return "execute_plan"
-        return "decide"
-
-    def execute_plan(state: ChatTurnState) -> dict[str, Any]:
+    def execute_plan(self, state: ChatTurnState) -> dict[str, Any]:
         """Execute a semantic plan deterministically, then skip tool-selection LLM calls."""
-        route = state.get("planned_route")
-        if not isinstance(route, dict) or execute_planned_route is None:
-            return {"force_answer": False}
-        tool_calls, observations = execute_planned_route(route)
-        seen = [
-            f"{tc.get('tool')}:{json.dumps(tc.get('args') or {}, sort_keys=True, ensure_ascii=False)}"
-            for tc in tool_calls
-            if isinstance(tc, dict) and str(tc.get("tool") or "").strip()
-        ]
+        tool_calls, observations = self.host.execute_planned_route(state["planned_route"] or {})
         return {
-            "tool_calls": list(tool_calls),
-            "observations": list(observations),
-            "seen_keys": seen,
+            "tool_calls": tool_calls,
+            "observations": observations,
+            "seen_keys": [tool_call_key(tc["tool"], tc["args"]) for tc in tool_calls],
             "rounds_used": 1 if tool_calls else 0,
-            "force_answer": False,
-            "pending_call": None,
         }
 
-    def evaluate_plan(state: ChatTurnState) -> dict[str, Any]:
+    def evaluate(self, state: ChatTurnState) -> dict[str, Any]:
         """Check candidate-plan outcomes and expose misses to the model for recovery."""
-        reason = evaluate_planned_execution(
-            state.get("planned_route"),
-            state.get("tool_calls"),
-        )
-        if reason:
-            _emit(
-                {
-                    "type": "plan_evaluation",
-                    "ok": False,
-                    "reason": reason,
-                    "rule_id": state.get("plan_rule_id"),
-                }
+        plan = state["planned_route"] or {}
+        reason = evaluate_planned_execution(plan, state["tool_calls"])
+        event = {"type": "plan_evaluation", "ok": not reason, "rule_id": plan.get("rule_id")}
+        self.host.emit({**event, "reason": reason} if reason else event)
+        return {"recovery_reason": reason, "force_answer": not reason}
+
+    def decide(self, state: ChatTurnState) -> dict[str, Any]:
+        """Ask the model for the next tool call, or accept its prose as the answer."""
+
+        def decision(
+            call: Optional[dict[str, Any]] = None,
+            *,
+            reply: Optional[str] = None,
+            force_answer: bool = False,
+        ) -> dict[str, Any]:
+            return {"pending_call": call, "direct_reply": reply, "force_answer": force_answer}
+
+        has_tools = bool(state["tool_calls"])
+        if state["rounds_used"] >= state["max_rounds"]:
+            return decision(force_answer=has_tools)
+
+        raw = self.host.complete([*self.host.memory.messages(), *self._decide_hints(state)])
+        call = self.host.parse_tool_decision(raw)
+        if call is not None:
+            if tool_call_key(call["tool"], call["args"]) in state["seen_keys"]:
+                return decision(force_answer=True)
+            return decision(call)
+        if not looks_like_tool_intent(raw):
+            return decision(reply=raw)
+        # Broken tool JSON should not leak to the user as prose.
+        return decision(force_answer=True) if has_tools else decision(reply=NO_ANSWER_FALLBACK)
+
+    @staticmethod
+    def _decide_hints(state: ChatTurnState) -> list[dict[str, str]]:
+        hints: list[str] = []
+        if state["recovery_reason"]:
+            hints.append(
+                "The deterministic candidate plan did not satisfy the user goal: "
+                f"{state['recovery_reason']}. Inspect the tool observations, then choose a "
+                "different tool or meaningfully changed arguments. Do not repeat an identical call."
             )
-            return {"recovery_reason": reason, "force_answer": False}
-        _emit(
-            {
-                "type": "plan_evaluation",
-                "ok": True,
-                "rule_id": state.get("plan_rule_id"),
-            }
-        )
-        return {"recovery_reason": None, "force_answer": True}
-
-    def route_after_evaluate(state: ChatTurnState) -> Literal["decide", "answer"]:
-        if state.get("recovery_reason"):
-            return "decide"
-        return "answer"
-
-    def decide(state: ChatTurnState) -> dict[str, Any]:
-        max_rounds = int(state.get("max_rounds") or 0)
-        rounds_used = int(state.get("rounds_used") or 0)
-        tool_calls = list(state.get("tool_calls") or [])
-        seen = list(state.get("seen_keys") or [])
-
-        if skills is None or max_rounds <= 0:
-            return {
-                "pending_call": None,
-                "direct_reply": None,
-                "force_answer": False,
-                "raw_model": None,
-            }
-
-        if rounds_used >= max_rounds:
-            return {
-                "pending_call": None,
-                "direct_reply": None,
-                "force_answer": bool(tool_calls),
-                "raw_model": None,
-            }
-
-        from services.agent.specialists import specialist_tool_names
-
-        specialist = str(state.get("specialist") or "general")
-        messages = list(memory.messages())
-        planned_route = state.get("planned_route")
-        recovery_reason = str(state.get("recovery_reason") or "").strip()
-        if isinstance(planned_route, dict):
-            if recovery_reason:
-                instruction = (
-                    "The deterministic candidate plan did not satisfy the user goal: "
-                    f"{recovery_reason}. Inspect the tool observations, then choose a different "
-                    "tool or meaningfully changed arguments. Do not repeat an identical call."
-                )
-            else:
-                instruction = (
-                    "A low-confidence candidate plan was proposed but not executed. Treat it as "
-                    "a hint, validate it against the user request, and choose the best tool call: "
-                    f"{json.dumps(planned_route, ensure_ascii=False)}"
-                )
-            messages.append({"role": "system", "content": instruction})
-        allowed = specialist_tool_names(specialist)
+        elif state["planned_route"]:
+            hints.append(
+                "A low-confidence candidate plan was proposed but not executed. Treat it as "
+                "a hint, validate it against the user request, and choose the best tool call: "
+                f"{json.dumps(state['planned_route'], ensure_ascii=False)}"
+            )
+        allowed = specialist_tool_names(state["specialist"])
         if allowed is not None:
-            messages = messages + [
-                {
-                    "role": "system",
-                    "content": (
-                        f"This turn you may only call these tools: {', '.join(sorted(allowed))}. "
-                        "Do not call any other tool."
-                    ),
-                }
-            ]
-        raw = chat_fn(messages)
-        call = parse_tool_call(raw)
-        if call is None:
-            # Broken tool JSON should not leak to the user as prose.
-            if _toolish(raw):
-                return {
-                    "pending_call": None,
-                    "direct_reply": no_answer_fallback if not tool_calls else None,
-                    "force_answer": bool(tool_calls),
-                    "raw_model": raw,
-                }
-            return {
-                "pending_call": None,
-                "direct_reply": raw,
-                "force_answer": False,
-                "raw_model": raw,
-            }
+            hints.append(
+                f"This turn you may only call these tools: {', '.join(sorted(allowed))}. "
+                "Do not call any other tool."
+            )
+        return [{"role": "system", "content": hint} for hint in hints]
 
-        key = f"{call['tool']}:{json.dumps(call['args'], sort_keys=True, ensure_ascii=False)}"
-        if key in seen:
-            return {
-                "pending_call": None,
-                "direct_reply": None,
-                "force_answer": True,
-                "raw_model": raw,
-            }
-        return {
-            "pending_call": call,
-            "direct_reply": None,
-            "force_answer": False,
-            "raw_model": raw,
-        }
-
-    def route_after_decide(state: ChatTurnState) -> Literal["act", "answer"]:
-        if state.get("pending_call"):
-            return "act"
-        return "answer"
-
-    def act(state: ChatTurnState) -> dict[str, Any]:
-        from concurrent.futures import ThreadPoolExecutor, as_completed
-
-        from services.agent.skills.base import SkillResult
-        from services.agent.specialists import specialist_allows
-        from services.agent.tool_protocol import (
-            MULTI_TOOL,
-            all_read_only,
-            expand_tool_calls,
-        )
-
-        specialist = str(state.get("specialist") or "general")
-        call = state.get("pending_call") or {}
-        sub_calls = expand_tool_calls(call)
-        if not sub_calls:
+    def act(self, state: ChatTurnState) -> dict[str, Any]:
+        """Run the pending call; an all-read-only batch runs in parallel."""
+        host = self.host
+        pending = state["pending_call"] or {}
+        calls = [
+            (call["tool"], host.prepare_tool_args(call["tool"], call["args"]))
+            for call in expand_tool_calls(pending)
+        ]
+        if not calls:
             return {"pending_call": None}
-
-        def _merge(tool: str, args: dict[str, Any]) -> dict[str, Any]:
-            merged = dict(args)
-            if merge_tool_args is not None:
-                try:
-                    merged = dict(merge_tool_args(tool, merged) or merged)
-                except Exception:
-                    logger.exception("merge_tool_args failed; using raw args")
-            return merged
-
-        def _dispatch(tool: str, merged: dict[str, Any]):
-            if not specialist_allows(specialist, tool):
-                err = f"{tool} is not available to the {specialist} specialist"
-                return SkillResult(ok=False, error=err, metadata={"error": err})
-            return skills.dispatch(tool, merged)
-
-        prepared = [(str(c["tool"]), _merge(str(c["tool"]), dict(c.get("args") or {}))) for c in sub_calls]
-        # Parallel dispatch for multi read-only batches; memory/events stay serial.
-        dispatched: list[tuple[str, dict[str, Any], Any]]
         if (
-            len(prepared) > 1
-            and all_read_only([{"tool": t, "args": a} for t, a in prepared])
-            and str(call.get("tool") or "") == MULTI_TOOL
+            len(calls) > 1
+            and pending.get("tool") == MULTI_TOOL
+            and all_read_only([{"tool": tool} for tool, _ in calls])
         ):
-            slots: list[tuple[str, dict[str, Any], Any] | None] = [None] * len(prepared)
-            with ThreadPoolExecutor(max_workers=min(4, len(prepared))) as pool:
-                futs = {pool.submit(_dispatch, t, a): i for i, (t, a) in enumerate(prepared)}
-                for fut in as_completed(futs):
-                    i = futs[fut]
-                    t, a = prepared[i]
-                    slots[i] = (t, a, fut.result())
-            dispatched = [s for s in slots if s is not None]
+            with ThreadPoolExecutor(max_workers=min(_MAX_PARALLEL_TOOLS, len(calls))) as pool:
+                results = list(pool.map(lambda call: host.run_skill(*call), calls))
         else:
-            dispatched = [(t, a, _dispatch(t, a)) for t, a in prepared]
+            results = [host.run_skill(*call) for call in calls]
 
-        tool_calls = list(state.get("tool_calls") or [])
-        observations = list(state.get("observations") or [])
-        seen = list(state.get("seen_keys") or [])
-        for tool, merged, result in dispatched:
-            # Causal chain: assistant(decision) before tool observation.
-            record_tool_decision(tool, merged)
-            update_working_memory(tool, merged, result)
-            record_tool_observation(tool, result)
-            tc = {
-                "tool": tool,
-                "args": merged,
-                "ok": result.ok,
-                "metadata": getattr(result, "metadata", None) or {},
-            }
-            obs = f"{tool} -> {json.dumps(result.to_observation(), ensure_ascii=False)}"
+        tool_calls = list(state["tool_calls"])
+        observations = list(state["observations"])
+        seen = list(state["seen_keys"])
+        # Memory and events stay serial and in call order.
+        for (tool, args), result in zip(calls, results):
+            host.record_tool_decision(tool, args)
+            host.record_tool_result(tool, args, result)
+            tc = {"tool": tool, "args": args, "ok": result.ok, "metadata": result.metadata or {}}
             tool_calls.append(tc)
-            observations.append(obs)
-            seen.append(f"{tool}:{json.dumps(merged, sort_keys=True, ensure_ascii=False)}")
-            _emit({"type": "tool_call", **tc})
-
+            observations.append(
+                f"{tool} -> {json.dumps(result.to_observation(), ensure_ascii=False)}"
+            )
+            seen.append(tool_call_key(tool, args))
+            host.emit({"type": "tool_call", **tc})
         # One decide-round budget per model emission (multi batch counts as one).
         return {
             "tool_calls": tool_calls,
             "observations": observations,
             "seen_keys": seen,
-            "rounds_used": int(state.get("rounds_used") or 0) + 1,
+            "rounds_used": state["rounds_used"] + 1,
             "pending_call": None,
         }
 
-    def answer(state: ChatTurnState) -> dict[str, Any]:
-        """Finalize one turn. Branches: see ``ANSWER_BRANCH_CHECKLIST`` above."""
-        user_text = str(state.get("user_text") or "")
-        tool_calls = list(state.get("tool_calls") or [])
-        observations = list(state.get("observations") or [])
-        defer = bool(state.get("defer_answer"))
-        direct = state.get("direct_reply")
-        force = bool(state.get("force_answer"))
+    def answer(self, state: ChatTurnState) -> dict[str, Any]:
+        """Pick what the reply is built from. Branches: see ``ANSWER_BRANCH_CHECKLIST``."""
+        tool_calls = state["tool_calls"]
+        direct = state["direct_reply"]
         branch = select_answer_branch(
             has_direct=direct is not None,
-            force=force,
+            force=state["force_answer"],
             tool_calls=tool_calls,
         )
-
         if branch == "film_direct":
-            if defer:
-                return {
-                    "reply": None,
-                    "direct_reply": None,
-                    "answer_messages": None,
-                    "done": True,
-                    "backend": "langgraph",
-                }
-            final = force_final_answer(user_text, observations)
-            reply = finalize(final)
-            _emit({"type": "done", "reply": reply, "tool_calls": tool_calls})
-            return {"reply": reply, "done": True, "backend": "langgraph"}
+            direct = film_tool_reply(tool_calls)
+        elif branch != "direct_no_files":
+            direct = None
+        if direct is not None:
+            return {"direct_reply": direct, "answer_messages": None}
+        messages = (
+            self.host.memory.messages()
+            if branch == "plain_no_tools"
+            else self.host.final_answer_messages(state["user_text"], state["observations"])
+        )
+        return {"direct_reply": None, "answer_messages": messages}
 
-        if branch == "direct_no_files":
-            # In-loop plain answer (may still be tool JSON if model misbehaved).
-            if parse_tool_call(str(direct)) is not None:
-                reply_src = no_answer_fallback
-            else:
-                reply_src = str(direct)
-            if defer:
-                return {
-                    "reply": None,
-                    "direct_reply": reply_src,
-                    "answer_messages": None,
-                    "done": True,
-                    "backend": "langgraph",
-                }
-            reply = finalize(reply_src)
-            _emit({"type": "done", "reply": reply, "tool_calls": tool_calls})
-            return {"reply": reply, "done": True, "backend": "langgraph"}
+    @staticmethod
+    def after_plan(state: ChatTurnState) -> Literal["execute_plan", "decide"]:
+        plan = state["planned_route"]
+        if plan and plan["confidence"] >= MIN_DIRECT_PLAN_CONFIDENCE:
+            return "execute_plan"
+        return "decide"
 
-        if branch == "plain_no_tools":
-            # No skills / never entered tool path → plain completion.
-            if defer:
-                return {
-                    "reply": None,
-                    "direct_reply": None,
-                    "answer_messages": memory.messages(),
-                    "done": True,
-                    "backend": "langgraph",
-                }
-            final = chat_fn(memory.messages())
-            if parse_tool_call(final) is not None:
-                final = no_answer_fallback
-            reply = finalize(final)
-            _emit({"type": "done", "reply": reply, "tool_calls": tool_calls})
-            return {"reply": reply, "done": True, "backend": "langgraph"}
+    @staticmethod
+    def after_evaluate(state: ChatTurnState) -> Literal["decide", "answer"]:
+        return "decide" if state["recovery_reason"] else "answer"
 
-        # branch == "lean_refs": file-cite / force / budget → lean PHOTO REFS final.
-        messages = build_final_answer_messages(user_text, observations)
-        if defer:
-            return {
-                "reply": None,
-                "direct_reply": None,
-                "answer_messages": messages,
-                "done": True,
-                "backend": "langgraph",
-            }
-        final = force_final_answer(user_text, observations)
-        reply = finalize(final)
-        _emit({"type": "done", "reply": reply, "tool_calls": tool_calls})
-        return {"reply": reply, "answer_messages": messages, "done": True, "backend": "langgraph"}
+    @staticmethod
+    def after_decide(state: ChatTurnState) -> Literal["act", "answer"]:
+        return "act" if state["pending_call"] else "answer"
 
+
+def compile_chat_turn_graph(host: ChatTurnHost) -> Any:
+    """Compile the plan→decide/act→answer turn graph for one agent instance."""
+    from langgraph.graph import END, START, StateGraph
+
+    nodes = _TurnNodes(host)
     g = StateGraph(ChatTurnState)
-    g.add_node("plan", plan)
-    g.add_node("execute_plan", execute_plan)
-    g.add_node("evaluate", evaluate_plan)
-    g.add_node("decide", decide)
-    g.add_node("act", act)
-    g.add_node("answer", answer)
+    for name in ("plan", "execute_plan", "evaluate", "decide", "act", "answer"):
+        g.add_node(name, getattr(nodes, name))
     g.add_edge(START, "plan")
-    g.add_conditional_edges(
-        "plan",
-        route_after_plan,
-        {"execute_plan": "execute_plan", "decide": "decide"},
-    )
+    g.add_conditional_edges("plan", nodes.after_plan, ["execute_plan", "decide"])
     g.add_edge("execute_plan", "evaluate")
-    g.add_conditional_edges(
-        "evaluate",
-        route_after_evaluate,
-        {"decide": "decide", "answer": "answer"},
-    )
-    g.add_conditional_edges("decide", route_after_decide, {"act": "act", "answer": "answer"})
+    g.add_conditional_edges("evaluate", nodes.after_evaluate, ["decide", "answer"])
+    g.add_conditional_edges("decide", nodes.after_decide, ["act", "answer"])
     g.add_edge("act", "decide")
     g.add_edge("answer", END)
     return g.compile()
 
 
-def _initial_chat_state(
-    *,
-    user_text: str,
-    max_tool_rounds: int,
-    skills: Any,
-    defer_answer: bool,
-) -> ChatTurnState:
-    return {
+def iter_chat_turn(app: Any, user_text: str, max_rounds: int) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Run one turn, yielding ``(node_name, partial_state)`` as each node finishes."""
+    state: ChatTurnState = {
         "user_text": user_text,
+        "max_rounds": max_rounds,
+        "rounds_used": 0,
+        "planned_route": None,
+        "specialist": "general",
+        "recovery_reason": None,
         "tool_calls": [],
         "observations": [],
         "seen_keys": [],
-        "rounds_used": 0,
-        "max_rounds": max_tool_rounds if skills is not None else 0,
         "pending_call": None,
-        "direct_reply": None,
         "force_answer": False,
-        "defer_answer": defer_answer,
-        "reply": None,
+        "direct_reply": None,
         "answer_messages": None,
-        "done": False,
-        "backend": "langgraph",
-        "selection_goal": None,
-        "planned_route": None,
-        "plan_rule_id": None,
-        "plan_confidence": 0.0,
-        "recovery_reason": None,
-        "specialist": None,
     }
-
-
-def run_chat_turn(
-    *,
-    user_text: str,
-    max_tool_rounds: int,
-    chat_fn: Callable[[list[dict[str, str]]], str],
-    memory: Any,
-    skills: Any,
-    update_working_memory: Callable[[str, dict[str, Any], Any], None],
-    record_tool_decision: Callable[[str, dict[str, Any]], None],
-    record_tool_observation: Callable[[str, Any], None],
-    finalize: Callable[[str], str],
-    force_final_answer: Callable[[str, list[str]], str],
-    build_final_answer_messages: Callable[[str, list[str]], list[dict[str, str]]],
-    parse_tool_call: Callable[[str], Optional[dict[str, Any]]],
-    emit: Optional[TurnHook],
-    no_answer_fallback: str,
-    looks_like_tool_intent: Optional[Callable[[str], bool]] = None,
-    merge_tool_args: Optional[Callable[[str, dict[str, Any]], dict[str, Any]]] = None,
-    execute_planned_route: Optional[
-        Callable[[dict[str, Any]], tuple[list[dict[str, Any]], list[str]]]
-    ] = None,
-    on_plan: Optional[Callable[[Optional[str], Optional[str]], None]] = None,
-    defer_answer: bool = False,
-    app: Any = None,
-) -> ChatTurnState:
-    if app is None:
-        app = compile_chat_turn_graph(
-            chat_fn=chat_fn,
-            memory=memory,
-            skills=skills,
-            update_working_memory=update_working_memory,
-            record_tool_decision=record_tool_decision,
-            record_tool_observation=record_tool_observation,
-            finalize=finalize,
-            force_final_answer=force_final_answer,
-            build_final_answer_messages=build_final_answer_messages,
-            parse_tool_call=parse_tool_call,
-            emit=emit,
-            no_answer_fallback=no_answer_fallback,
-            looks_like_tool_intent=looks_like_tool_intent,
-            merge_tool_args=merge_tool_args,
-            execute_planned_route=execute_planned_route,
-            on_plan=on_plan,
-        )
-    init = _initial_chat_state(
-        user_text=user_text,
-        max_tool_rounds=max_tool_rounds,
-        skills=skills,
-        defer_answer=defer_answer,
-    )
-    return app.invoke(init)  # type: ignore[return-value]
-
-
-def iter_chat_turn_updates(
-    *,
-    user_text: str,
-    max_tool_rounds: int,
-    chat_fn: Callable[[list[dict[str, str]]], str],
-    memory: Any,
-    skills: Any,
-    update_working_memory: Callable[[str, dict[str, Any], Any], None],
-    record_tool_decision: Callable[[str, dict[str, Any]], None],
-    record_tool_observation: Callable[[str, Any], None],
-    finalize: Callable[[str], str],
-    force_final_answer: Callable[[str, list[str]], str],
-    build_final_answer_messages: Callable[[str, list[str]], list[dict[str, str]]],
-    parse_tool_call: Callable[[str], Optional[dict[str, Any]]],
-    emit: Optional[TurnHook],
-    no_answer_fallback: str,
-    looks_like_tool_intent: Optional[Callable[[str], bool]] = None,
-    merge_tool_args: Optional[Callable[[str, dict[str, Any]], dict[str, Any]]] = None,
-    execute_planned_route: Optional[
-        Callable[[dict[str, Any]], tuple[list[dict[str, Any]], list[str]]]
-    ] = None,
-    on_plan: Optional[Callable[[Optional[str], Optional[str]], None]] = None,
-    defer_answer: bool = True,
-    app: Any = None,
-):
-    """Yield ``(node_name, partial_state)`` as the chat subgraph runs (for SSE)."""
-    if app is None:
-        app = compile_chat_turn_graph(
-            chat_fn=chat_fn,
-            memory=memory,
-            skills=skills,
-            update_working_memory=update_working_memory,
-            record_tool_decision=record_tool_decision,
-            record_tool_observation=record_tool_observation,
-            finalize=finalize,
-            force_final_answer=force_final_answer,
-            build_final_answer_messages=build_final_answer_messages,
-            parse_tool_call=parse_tool_call,
-            emit=emit,
-            no_answer_fallback=no_answer_fallback,
-            looks_like_tool_intent=looks_like_tool_intent,
-            merge_tool_args=merge_tool_args,
-            execute_planned_route=execute_planned_route,
-            on_plan=on_plan,
-        )
-    init = _initial_chat_state(
-        user_text=user_text,
-        max_tool_rounds=max_tool_rounds,
-        skills=skills,
-        defer_answer=defer_answer,
-    )
-    for update in app.stream(init, stream_mode="updates"):
-        if not isinstance(update, dict):
-            continue
+    for update in app.stream(state, stream_mode="updates"):
         for node_name, partial in update.items():
-            yield str(node_name), dict(partial or {})
-
-
-GALLERY_CHAT_MAPPING = {
-    "ConversationMemory": "closed over by decide/answer nodes",
-    "intent_router candidate plan": "node: plan",
-    "specialist allowlist": "node: plan / decide / act",
-    "deterministic planned tools": "node: execute_plan",
-    "planned outcome / recovery gate": "node: evaluate",
-    "model tool JSON": "node: decide",
-    "SkillRegistry.dispatch": "node: act",
-    "forced / plain / film final answer": "node: answer",
-    "ConversationalAgent.chat": "run_chat_turn (LangGraph primary)",
-}
+            yield node_name, dict(partial or {})

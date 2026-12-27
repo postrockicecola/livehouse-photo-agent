@@ -1,24 +1,7 @@
 import type { GalleryItem } from "@/components/types";
-
-/** Homepage masonry default look (on-demand ``/api/lab/film-render``, disk-cached server-side). */
-export const GALLERY_HOME_FILM_VARIANT = "film_default" as const;
+import { plainImageUrl } from "@/lib/imageUrls";
 
 export const GALLERY_PLAIN_THUMB_MAX_SIDE = 900;
-
-function filmPathQueryValue(pathFragment: string): string {
-  const t = pathFragment.trim();
-  if (!t) return t;
-  try {
-    return encodeURIComponent(decodeURIComponent(t));
-  } catch {
-    return encodeURIComponent(t);
-  }
-}
-
-function rotateQuery(rotateDeg: number): string {
-  const rot = Math.trunc(Number(rotateDeg) || 0);
-  return rot ? `&rotate=${rot}` : "";
-}
 
 /** Static public assets (Showcase) — skip the image proxy. */
 function staticPublicPath(pathOrQuoted: string): string | null {
@@ -50,8 +33,7 @@ export function buildGalleryPlainImageUrl(
   if (!pq) return null;
   const staticPath = staticPublicPath(pq);
   if (staticPath) return staticPath;
-  const path = filmPathQueryValue(pq);
-  const rot = rotateQuery(Number(item.rotate_degrees ?? 0));
+  const rotateDeg = Math.trunc(Number(item.rotate_degrees) || 0);
   const autoOrient = item.orientation ? "&auto_orient=0" : "";
-  return `${apiBase}/image?path=${path}&max_side=${maxSide}${rot}${autoOrient}&display_v=5`;
+  return `${plainImageUrl(apiBase, pq, maxSide, rotateDeg)}${autoOrient}&display_v=5`;
 }

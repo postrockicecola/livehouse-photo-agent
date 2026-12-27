@@ -114,6 +114,15 @@ class RouteMatch:
     select_after_search: bool = False
     confidence: float = 1.0
 
+    def to_plan(self) -> dict[str, Any]:
+        """Serializable form carried in the chat graph state."""
+        return {
+            "rule_id": self.rule_id,
+            "calls": [{"tool": call.tool, "args": dict(call.args)} for call in self.calls],
+            "select_after_search": self.select_after_search,
+            "confidence": float(self.confidence),
+        }
+
 
 def _is_negated(text: str, match: re.Match[str], *, window: int = _NEGATION_WINDOW) -> bool:
     """True if a negation cue appears in the ``window`` chars immediately before ``match``."""

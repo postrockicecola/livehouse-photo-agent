@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from services.agent.intent_router import route_gallery_intent
 from services.agent.selection_planner import plan_selection_goal
-from services.agent.skills.gallery_common import _filter_rows
+from services.agent.skills.photo_ranking import filter_rows
 
 
 def test_tension_xiaohongshu_request_becomes_structured_goal() -> None:
@@ -115,10 +115,9 @@ def test_weighted_tension_ranking_uses_all_aesthetic_axes() -> None:
             "composition_framing": 8,
         },
     }
-    ranked = _filter_rows(
+    ranked = filter_rows(
         [peak_only, balanced],
         {
-            "_sort_by": "moment_peak",
             "ranking_weights": {
                 "moment_peak": 0.4,
                 "atmosphere_impact": 0.3,
@@ -126,6 +125,7 @@ def test_weighted_tension_ranking_uses_all_aesthetic_axes() -> None:
                 "composition_framing": 0.1,
             },
         },
+        sort_by="moment_peak",
     )
 
     assert [row["file"] for row in ranked] == ["balanced.jpg", "peak.jpg"]

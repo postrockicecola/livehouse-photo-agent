@@ -4,9 +4,9 @@ import json
 
 import numpy as np
 
-from services.agent.conversation import ConversationalAgent
 from services.agent.skills.archive_search import ArchiveSearchSkill
 from services.agent.skills.base import SkillResult
+from services.agent.working_memory import WorkingMemory
 from services.agent.skills.gallery import gallery_registry
 from services.archive_photo_index import archive_index_dir, build_archive_photo_index
 from scripts.eval.eval_archive_search_retrieval import evaluate
@@ -122,11 +122,8 @@ def test_archive_index_and_registry_contract(tmp_path) -> None:
 
 
 def test_archive_hits_do_not_replace_current_selection_memory() -> None:
-    agent = ConversationalAgent(
-        lambda _messages: "ok",
-        working_memory={"last_files": ["selected.jpg"], "last_query": "本场"},
-    )
-    agent._update_working_memory(
+    memory = WorkingMemory({"last_files": ["selected.jpg"], "last_query": "本场"})
+    memory.record_tool(
         "archive_search",
         {"query": "历史鼓手"},
         SkillResult(
@@ -135,9 +132,9 @@ def test_archive_hits_do_not_replace_current_selection_memory() -> None:
         ),
     )
 
-    assert agent.working_memory["last_files"] == ["selected.jpg"]
-    assert agent.working_memory["last_archive_hits"] == ["20260101__drummer.jpg"]
-    assert agent.working_memory["last_archive_query"] == "历史鼓手"
+    assert memory.state["last_files"] == ["selected.jpg"]
+    assert memory.state["last_archive_hits"] == ["20260101__drummer.jpg"]
+    assert memory.state["last_archive_query"] == "历史鼓手"
 
 
 def test_archive_retrieval_eval_reports_recall_and_mrr(tmp_path) -> None:

@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from services.agent.skills.gallery_common import (
-    _matched_query_terms,
-    _pick_why,
-    hybrid_merge_rows,
-)
+from services.agent.skills.clip_search import hybrid_merge_rows
+from services.agent.skills.photo_ranking import pick_why
+from services.agent.skills.photo_rows import photo_text
+from services.agent.skills.query_terms import matched_query_terms
 from services.agent.skills.gallery_search import GallerySearchSkill
 from services.embedding_service import EmbeddingService
 
@@ -79,9 +78,9 @@ def test_hybrid_merge_blocks_clip_only_for_concrete_subject_query() -> None:
 
 def test_pick_why_includes_clip_and_matched_terms() -> None:
     row = _row("g.jpg", overall=88, atmosphere=8.0, tags=["吉他手", "stage"])
-    terms = _matched_query_terms(row, ["吉他手", "guitarist", "lonely"])
+    terms = matched_query_terms(photo_text(row), ["吉他手", "guitarist", "lonely"])
     assert "吉他手" in terms
-    why = _pick_why(
+    why = pick_why(
         row,
         sort_by="atmosphere_impact",
         recipe="energy+hybrid",

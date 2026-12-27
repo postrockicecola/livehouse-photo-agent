@@ -31,14 +31,9 @@ if str(ROOT) not in sys.path:
 from quality.agent_cases import load_agent_cases, session_dir  # noqa: E402
 from services.agent.skills.gallery import (  # noqa: E402
     GallerySearchSkill,
-    _QUERY_SYNONYMS,
-    _expand_query_terms,
-    _is_boilerplate_reason,
-    _is_pipeline_tag,
-    _load_rows,
-    _query_hit_score,
-    _text_blob,
 )
+from services.agent.skills.photo_rows import is_boilerplate_reason, is_pipeline_tag, load_rows, photo_text  # noqa: E402
+from services.agent.skills.query_terms import expand_query_terms, load_query_synonyms, query_hit_score  # noqa: E402
 
 # Probe pack: (query, family, notes)
 # family groups paraphrases that should hit the same visual/semantic concept when present.
@@ -98,18 +93,18 @@ class ProbeResult:
 def _content_text(row: dict[str, Any]) -> str:
     parts: list[str] = []
     for t in row.get("tags") or []:
-        if not _is_pipeline_tag(str(t)):
+        if not is_pipeline_tag(str(t)):
             parts.append(str(t))
     cap = str(row.get("caption") or "").strip()
-    if cap and not _is_boilerplate_reason(cap):
+    if cap and not is_boilerplate_reason(cap):
         parts.append(cap)
     rb = row.get("reason_bilingual") if isinstance(row.get("reason_bilingual"), dict) else {}
     for side in ("zh", "en"):
         s = str(rb.get(side) or "").strip()
-        if s and not _is_boilerplate_reason(s):
+        if s and not is_boilerplate_reason(s):
             parts.append(s)
     reason = str(row.get("reason") or "").strip()
-    if reason and not _is_boilerplate_reason(reason):
+    if reason and not is_boilerplate_reason(reason):
         parts.append(reason)
     return " ".join(parts).lower()
 
@@ -121,7 +116,7 @@ def analyze_corpus(rows: list[dict[str, Any]], *, path: str, label: str) -> Sess
     content_text_rows = 0
     samples: list[str] = []
     for r in rows:
-        sem_tags = [str(t).strip() for t in (r.get("tags") or []) if str(t).strip() and not _is_pipeline_tag(str(t))]
+        sem_tags = [str(t).strip() for t in (r.get("tags") or []) if str(t).strip() and not is_pipeline_tag(str(t))]
         text = _content_text(r)
         if sem_tags:
             sem_tag_rows += 1
@@ -167,7 +162,7 @@ def _family_terms(family: str) -> list[str]:
         if tl not in seen:
             seen.add(tl)
             terms.append(tl)
-        for group in _QUERY_SYNONYMS:
+        for group in load_query_synonyms():
             if any(k.lower() == tl or tl in k.lower() or k.lower() in tl for k in group):
                 for k in group:
                     kl = k.lower()
@@ -181,8 +176,8 @@ def concept_present(rows: list[dict[str, Any]], family: str) -> tuple[bool, int]
     terms = _family_terms(family)
     hits = 0
     for r in rows:
-        blob = _text_blob(r)
-        if _query_hit_score(blob, terms) > 0:
+        blob = photo_text(r)
+        if query_hit_score(blob, terms) > 0:
             hits += 1
     return hits > 0, hits
 
@@ -250,7 +245,7 @@ def run_session(
     label: str,
     extra_probes: Optional[list[tuple[str, str, str]]] = None,
 ) -> dict[str, Any]:
-    rows = _load_rows(str(session_path))
+    rows = load_rows(str(session_path))
     corpus = analyze_corpus(rows, path=str(session_path), label=label)
     skill = GallerySearchSkill(str(session_path))
 
@@ -281,7 +276,7 @@ def run_session(
                 notes=notes,
                 hit_count=hit_n,
                 top_files=files[:5],
-                expanded_terms=_expand_query_terms(query)[:16],
+                expanded_terms=expand_query_terms(query)[:16],
                 concept_present_in_corpus=present,
                 oracle_hit_count=oracle_n,
                 classification=classification,

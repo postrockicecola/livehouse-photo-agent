@@ -463,20 +463,11 @@ def effective_film_variant_for_export(
     spec_film_variant: str | None,
     session_vibe: dict[str, Any] | None,
     use_session_vibe: bool,
-    default_variant: str = _DEFAULT_VARIANT,
 ) -> str | None:
     """Per-image export variant: explicit preset wins; else optional session vibe (must be matched)."""
     fv = (spec_film_variant or "").strip()
     if fv in FILM_VARIANT_IDS:
         return fv
-    if fv == FILM_VARIANT_SESSION_VIBE:
-        fv = ""
-    if use_session_vibe and session_vibe and session_vibe_is_matched(session_vibe):
-        sv = str(session_vibe.get("film_variant") or "").strip()
-        if sv in FILM_VARIANT_IDS:
-            return sv
-    if fv:
-        return None
     if use_session_vibe and session_vibe and session_vibe_is_matched(session_vibe):
         sv = str(session_vibe.get("film_variant") or "").strip()
         if sv in FILM_VARIANT_IDS:

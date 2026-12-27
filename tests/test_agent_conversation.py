@@ -10,14 +10,11 @@ import json
 
 import pytest
 
-from services.agent.conversation import (
-    ConversationalAgent,
-    ConversationMemory,
-    _parse_tool_call,
-    approx_tokens,
-)
-from services.agent.conversation_graph import langgraph_available
+from services.agent.chat_memory import ConversationMemory, approx_tokens
+from services.agent.conversation import ConversationalAgent
+from services.agent.conversation_graph import NO_ANSWER_FALLBACK, langgraph_available
 from services.agent.skills.base import SkillRegistry, SkillResult
+from services.agent.tool_protocol import parse_tool_call
 
 
 @pytest.fixture(autouse=True)
@@ -81,13 +78,13 @@ def test_approx_tokens_monotonic():
 
 
 def test_parse_tool_call_variants():
-    assert _parse_tool_call('{"tool": "python_exec", "args": {"code": "x"}}') == {
+    assert parse_tool_call('{"tool": "python_exec", "args": {"code": "x"}}') == {
         "tool": "python_exec",
         "args": {"code": "x"},
     }
-    assert _parse_tool_call('```json\n{"tool":"t","args":{}}\n```') == {"tool": "t", "args": {}}
-    assert _parse_tool_call("just a plain answer") is None
-    assert _parse_tool_call('{"no_tool": 1}') is None
+    assert parse_tool_call('```json\n{"tool":"t","args":{}}\n```') == {"tool": "t", "args": {}}
+    assert parse_tool_call("just a plain answer") is None
+    assert parse_tool_call('{"no_tool": 1}') is None
 
 
 # --------------------------------------------------------------------- chat loop
@@ -348,3 +345,35 @@ def test_stream_chat_buffers_stray_tool_json_into_fallback():
     text, tools, done = _collect(agent.stream_chat("hi", stream_fn=stream_fn))
     assert "{" not in text  # no raw JSON leaked to the user
     assert done["reply"] == text
+
+
+@pytest.mark.parametrize("final", ["", "```\nxx\n```", '{"tool": "gallery_search", "args": {'])
+@pytest.mark.parametrize("stream", [False, True])
+def test_unusable_final_completion_becomes_the_stock_reply(final, stream):
+    agent = ConversationalAgent(lambda _msgs: final)
+    if stream:
+        reply = list(agent.stream_chat("hi"))[-1]["reply"]
+    else:
+        reply = agent.chat("hi").reply
+    assert reply == NO_ANSWER_FALLBACK
+    assert agent.last_trace["parse_fail"] is bool(final)
+
+
+def test_stream_failure_midway_does_not_repeat_partial_text():
+    def broken_stream(_msgs):
+        yield "半句"
+        raise ConnectionError("dropped")
+
+    agent = ConversationalAgent(lambda _msgs: "完整回答。")
+    events = list(agent.stream_chat("hi", stream_fn=broken_stream))
+    assert events[-1]["reply"] == "完整回答。"
+
+
+def test_chat_emits_one_complete_done_event():
+    hooked: list[dict] = []
+    agent = ConversationalAgent(lambda _msgs: "你好", turn_hook=lambda e: hooked.append(dict(e)))
+    result = agent.chat("hi")
+    done = [e for e in hooked if e["type"] == "done"]
+    assert len(done) == 1
+    assert done[0]["trace"] == result.trace
+    assert done[0]["reply"] == "你好"

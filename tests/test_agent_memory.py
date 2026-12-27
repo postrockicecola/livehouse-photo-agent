@@ -6,28 +6,28 @@ import pytest
 
 from services.agent import store
 from services.agent.context_governance import format_selection_history_for_prompt
-from services.agent.conversation import ConversationalAgent
 from services.agent.skills.base import SkillResult
+from services.agent.working_memory import WorkingMemory
 
 
 def test_three_selection_turns_append_history_and_keep_last_files_alias() -> None:
-    agent = ConversationalAgent(lambda _messages: "ok")
+    memory = WorkingMemory()
 
     for turn in range(1, 4):
         files = [f"turn_{turn}_a.jpg", f"turn_{turn}_b.jpg"]
-        agent._reset_turn_state()
-        agent._update_working_memory(
+        memory.begin_turn(f"turn {turn}")
+        memory.record_tool(
             "gallery_search",
             {"query": f"query {turn}"},
             SkillResult(ok=True, metadata={"files": files}),
         )
-        agent._update_working_memory(
+        memory.record_tool(
             "gallery_select",
             {"files": files},
             SkillResult(ok=True, metadata={"selected_keys": files}),
         )
 
-    history = agent.working_memory["selection_history"]
+    history = memory.state["selection_history"]
     assert len(history) == 3
     assert [row["selection_id"] for row in history] == [
         "sel_001",
@@ -35,8 +35,8 @@ def test_three_selection_turns_append_history_and_keep_last_files_alias() -> Non
         "sel_003",
     ]
     assert [row["query"] for row in history] == ["query 1", "query 2", "query 3"]
-    assert agent.working_memory["active_selection_id"] == "sel_003"
-    assert agent.working_memory["last_files"] == ["turn_3_a.jpg", "turn_3_b.jpg"]
+    assert memory.state["active_selection_id"] == "sel_003"
+    assert memory.state["last_files"] == ["turn_3_a.jpg", "turn_3_b.jpg"]
 
 
 def test_selection_history_prompt_contains_turn_index_and_active_selection() -> None:

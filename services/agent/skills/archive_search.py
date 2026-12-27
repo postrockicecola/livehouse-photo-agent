@@ -7,11 +7,8 @@ from typing import Any
 import numpy as np
 
 from services.agent.skills.base import SkillResult
-from services.agent.skills.gallery_common import (
-    _SEMANTIC_MIN_SIM,
-    _expand_query_terms,
-    _query_hit_score,
-)
+from services.agent.skills.clip_search import SEMANTIC_MIN_SIM
+from services.agent.skills.query_terms import expand_query_terms, query_hit_score
 from services.archive_photo_index import archive_index_dir, load_archive_photo_index
 from utils.runtime_session import resolve_archive_root_for_runtime
 
@@ -92,9 +89,9 @@ class ArchiveSearchSkill:
                     continue
             filtered.append(row)
 
-        terms = _expand_query_terms(query)
+        terms = expand_query_terms(query)
         text_scores = {
-            str(row.get("archive_id") or ""): _query_hit_score(
+            str(row.get("archive_id") or ""): query_hit_score(
                 str(row.get("text") or "").lower(),
                 terms,
             )
@@ -115,7 +112,7 @@ class ArchiveSearchSkill:
             text_score = float(text_scores.get(archive_id, 0))
             clip_score = float(clip_scores.get(archive_id, 0.0))
             text_hit = text_score > 0
-            clip_hit = clip_score >= _SEMANTIC_MIN_SIM
+            clip_hit = clip_score >= SEMANTIC_MIN_SIM
             if mode == "text" and not text_hit:
                 continue
             if mode == "clip" and not clip_hit:

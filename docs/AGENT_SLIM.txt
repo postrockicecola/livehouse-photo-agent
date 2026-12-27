@@ -53,6 +53,10 @@ Runtime
   services/agent/specialists.py        retrieve/select/style allowlists
   services/agent/mcp_gallery.py        Cursor MCP adapter (stdio Content-Length; latest_session)
   services/agent/conversation.py       ConversationalAgent entry
+  services/agent/chat_memory.py        dialogue history + token budget
+  services/agent/working_memory.py     per-turn task / tool notes
+  services/agent/final_prompt.py       final-answer prompt
+  services/agent/turn_trace.py         per-turn trace
   services/agent/chat_backend.py
   services/agent/infer_scheduler.py    Agent→model HTTP admit/priority (P0; not VLM)
   services/agent/guardrails.py
@@ -69,7 +73,11 @@ Skills (product tools)
   services/agent/skills/archive_search.py    cross-session text + CLIP retrieval
   services/agent/skills/knowledge_search.py  ACL-aware internal knowledge retrieval
   services/agent/skills/experience.py        feedback store + owner-scoped Experience RAG
-  services/agent/skills/gallery_common.py    search helpers + synonym/CLIP fallback
+  services/agent/skills/photo_rows.py        analysis rows + score access
+  services/agent/skills/query_terms.py       query words, synonyms, style intent
+  services/agent/skills/photo_ranking.py     order, burst dedupe, diversity
+  services/agent/skills/clip_search.py       CLIP fallback retrieval
+  services/agent/skills/slow_shutter.py      RAW ExposureTime lookup
   services/agent/skills/gallery_search.py
   services/agent/skills/gallery_film.py
   services/agent/skills/gallery_export.py
@@ -124,8 +132,8 @@ DOWNGRADE (legacy / opt-in)
 ==============================================================================
 
   Imperative chat runtime
-  services/agent/conversation.py::_chat_imperative / _stream_chat_imperative
-  _chat_routed / _stream_chat_routed now wrap _execute_planned_route
+  services/agent/conversation.py::_tool_phase_imperative
+  Planned routes go through execute_planned_route
   (same experience + specialist path as graph execute_plan).
   Env: LIVEHOUSE_AGENT_RUNTIME=imperative|loop|legacy
   Default is LangGraph; missing langgraph → hard error (no silent fallback).

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from services.agent.conversation import ConversationalAgent
 from services.agent.gallery_search_defaults import shortlist_search_args
-from services.agent.skills.gallery_common import _maybe_dedupe
+from services.agent.skills.photo_ranking import dedupe_rows
 from services.agent.skills.gallery import (
     ApplyFilmVibeSkill,
     ExplainPhotoSkill,
@@ -15,11 +15,11 @@ from services.agent.skills.gallery import (
     GalleryStatsSkill,
     MarkScoreGapSkill,
     RecommendFilmForPhotoSkill,
-    _expand_query_terms,
-    _normalize_category,
-    _style_intent,
     gallery_registry,
 )
+from services.agent.skills.photo_rows import normalize_category
+from services.agent.skills.query_terms import expand_query_terms
+from services.agent.skills.slow_shutter import wants_slow_shutter
 from utils.gallery_curation import write_gallery_curation
 
 
@@ -291,19 +291,19 @@ def test_free_text_search_dedupes_burst_without_losing_relevance_order(
     assert result.metadata["dedupe_burst"] is True
     assert result.metadata["dedupe_removed_count"] == 1
     assert [
-        row["file"] for row in _maybe_dedupe(rows, str(tmp_path), enabled=True)
+        row["file"] for row in dedupe_rows(rows)
     ] == ["best_match.jpg", "different_frame.jpg"]
 
 
 def test_expand_query_includes_synonyms() -> None:
-    terms = _expand_query_terms("找出吉他手弹琴的特写")
+    terms = expand_query_terms("找出吉他手弹琴的特写")
     joined = " ".join(terms)
     assert "guitar" in joined or "guitarist" in joined
     assert "吉他" in joined or "吉他手" in joined
 
 
 def test_expand_query_includes_mood_synonyms() -> None:
-    terms = _expand_query_terms("找一张有孤独感的照片")
+    terms = expand_query_terms("找一张有孤独感的照片")
     joined = " ".join(terms)
     assert "孤独" in joined
     assert "lonely" in joined or "solitude" in joined
@@ -345,7 +345,7 @@ def test_search_query_matches_mood_tags(tmp_path: Path) -> None:
 
 
 def test_slow_shutter_style_intent_uses_exif(tmp_path: Path, monkeypatch) -> None:
-    assert _style_intent("帮我找出十张慢门摄影的照片") == "slow_shutter"
+    assert wants_slow_shutter("帮我找出十张慢门摄影的照片")
     _write_results(
         tmp_path,
         [
@@ -363,11 +363,11 @@ def test_slow_shutter_style_intent_uses_exif(tmp_path: Path, monkeypatch) -> Non
         ],
     )
 
-    from services.agent.skills import gallery_common as gallery_mod
+    from services.agent.skills import slow_shutter
 
     monkeypatch.setattr(
-        gallery_mod,
-        "_load_exposure_times",
+        slow_shutter,
+        "load_exposure_times",
         lambda _base: {"a": 0.04},  # 1/25s — below 1/15 threshold
     )
     res = GallerySearchSkill(str(tmp_path)).run({"query": "找出慢门摄影", "limit": 10})
@@ -409,11 +409,11 @@ def test_slow_shutter_returns_exif_hits(tmp_path: Path, monkeypatch) -> None:
             },
         ],
     )
-    from services.agent.skills import gallery_common as gallery_mod
+    from services.agent.skills import slow_shutter
 
     monkeypatch.setattr(
-        gallery_mod,
-        "_load_exposure_times",
+        slow_shutter,
+        "load_exposure_times",
         lambda _base: {"slow": 0.25, "fast": 0.004},
     )
     res = GallerySearchSkill(str(tmp_path)).run({"query": "long exposure light trails", "limit": 5})
@@ -516,10 +516,10 @@ def test_search_tag_and_category_filter(tmp_path: Path) -> None:
 
 def test_category_aliases_are_same_score_band() -> None:
     """AI_* folder names ≡ best/keep/trash JSON labels (not a second taxonomy)."""
-    assert _normalize_category("AI_Best_90+") == "best"
-    assert _normalize_category("AI_Keep_60-90") == "keep"
-    assert _normalize_category("AI_Trash_Below60") == "trash"
-    assert _normalize_category("best") == "best"
+    assert normalize_category("AI_Best_90+") == "best"
+    assert normalize_category("AI_Keep_60-90") == "keep"
+    assert normalize_category("AI_Trash_Below60") == "trash"
+    assert normalize_category("best") == "best"
     assert GallerySearchSkill.parameters["properties"]["category"]["enum"] == [
         "best",
         "keep",

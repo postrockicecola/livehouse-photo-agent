@@ -3,33 +3,22 @@
 Search remains grounded in ``analysis_results.json``. Select / vibe / export write through
 the same persistence paths the Gallery UI uses (curation JSON, session vibe, export API).
 
-This module is a thin façade that re-exports the skill registry and symbols imported by
-tests / eval scripts.
+This module builds the registry; each skill lives in its own ``gallery_*`` module.
 """
 from __future__ import annotations
 
 from services.agent.skills.archive_search import ArchiveSearchSkill
 from services.agent.skills.base import SkillRegistry
-from services.agent.skills.gallery_common import (
-    _QUERY_SYNONYMS,
-    _expand_query_terms,
-    _is_boilerplate_reason,
-    _is_pipeline_tag,
-    _load_exposure_times,
-    _load_rows,
-    _normalize_category,
-    _query_hit_score,
-    _style_intent,
-    _text_blob,
-    load_query_synonyms,
-)
 from services.agent.skills.gallery_curation_job import (
     CancelCurationJobSkill,
     PollCurationJobSkill,
     SubmitCurationJobSkill,
 )
 from services.agent.skills.gallery_export import ExportSelectedSkill
-from services.agent.skills.gallery_film import ApplyFilmVibeSkill, RecommendFilmForPhotoSkill
+from services.agent.skills.gallery_film import (
+    ApplyFilmVibeSkill,
+    RecommendFilmForPhotoSkill,
+)
 from services.agent.skills.gallery_search import (
     ExplainPhotoSkill,
     GallerySearchSkill,
@@ -51,18 +40,7 @@ __all__ = [
     "PollCurationJobSkill",
     "RecommendFilmForPhotoSkill",
     "SubmitCurationJobSkill",
-    "_QUERY_SYNONYMS",
-    "_expand_query_terms",
-    "_is_boilerplate_reason",
-    "_is_pipeline_tag",
-    "_load_exposure_times",
-    "_load_rows",
-    "_normalize_category",
-    "_query_hit_score",
-    "_style_intent",
-    "_text_blob",
     "gallery_registry",
-    "load_query_synonyms",
 ]
 
 

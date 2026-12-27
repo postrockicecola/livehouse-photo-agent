@@ -18,7 +18,6 @@ import pytest
 from services.agent.conversation import ConversationalAgent, ConversationMemory
 from services.agent.conversation_graph import (
     ANSWER_BRANCH_CHECKLIST,
-    GALLERY_CHAT_MAPPING,
     evaluate_planned_execution,
     select_answer_branch,
     tool_calls_have_cite_files,
@@ -148,14 +147,6 @@ def _scripted_chat(responses: list[str]):
 # ---------------------------------------------------------------------------
 # Meta / pure helpers (no LangGraph runtime required)
 # ---------------------------------------------------------------------------
-
-
-def test_gallery_chat_mapping_mentions_subgraph():
-    assert "ConversationalAgent.chat" in GALLERY_CHAT_MAPPING
-    assert "node: plan" in GALLERY_CHAT_MAPPING.values()
-    assert "node: execute_plan" in GALLERY_CHAT_MAPPING.values()
-    assert "node: evaluate" in GALLERY_CHAT_MAPPING.values()
-    assert "node: decide" in GALLERY_CHAT_MAPPING.values()
 
 
 def test_tool_calls_have_cite_files():
@@ -450,6 +441,32 @@ class TestAnswerBranchFilmDirect:
         assert [tc["tool"] for tc in res.tool_calls] == ["apply_film_vibe"]
         assert res.reply == "已套复古胶片风格。"
         assert model_calls == []
+
+
+    def test_film_tool_without_reply_streams_lean_answer(self):
+        """No skill text to reuse → same lean prompt as the non-streaming path."""
+        prompts: list[str] = []
+
+        class _SilentFilm:
+            name = "recommend_film_for_photo"
+            description = "film"
+            parameters = {"type": "object", "properties": {}}
+
+            def run(self, args):
+                return SkillResult(ok=True, output="HP5")
+
+        def _model(msgs):
+            prompts.append("\n".join(str(m["content"]) for m in msgs))
+            if len(prompts) == 1:
+                return json.dumps({"tool": "recommend_film_for_photo", "args": {}})
+            return "推荐 HP5。"
+
+        reg = SkillRegistry()
+        reg.register(_SilentFilm())
+        agent = ConversationalAgent(_model, skills=reg)
+        events = list(agent.stream_chat("你好"))
+        assert events[-1]["reply"] == "推荐 HP5。"
+        assert "Tool results:" in prompts[-1]
 
 
 @pytest.mark.requires_langgraph

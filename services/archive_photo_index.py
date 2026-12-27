@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from services.agent.skills.gallery_common import _caption, _load_rows, _text_blob
+from services.agent.skills.photo_rows import load_rows, photo_caption, photo_text
 from utils.studio_sessions import scan_archive_session_dirs
 
 _INDEX_DIR = Path("runtime") / "archive_index"
@@ -113,7 +113,7 @@ def build_archive_photo_index(
     for source in sources:
         previews = Path(source["previews_dir"])
         session_key = str(source["session_key"])
-        for row in _load_rows(str(previews)):
+        for row in load_rows(str(previews)):
             source_file = str(row.get("file") or "").strip()
             if not source_file:
                 continue
@@ -139,8 +139,8 @@ def build_archive_photo_index(
                         if vector_path is not None and vector_path.is_file()
                         else ""
                     ),
-                    "text": _text_blob(row),
-                    "caption": _caption(row),
+                    "text": photo_text(row),
+                    "caption": photo_caption(row),
                     "tags": [str(tag) for tag in (row.get("tags") or [])],
                     "mood_tags": [str(tag) for tag in (row.get("mood_tags") or [])],
                     "overall_score": row.get("overall_score"),

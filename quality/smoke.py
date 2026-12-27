@@ -170,7 +170,7 @@ def main() -> int:
 
     print("== agent data: synonyms + recipes + gap smoke ==")
     from services.agent.gallery_search_defaults import load_search_recipes, shortlist_search_args
-    from services.agent.skills.gallery_common import load_query_synonyms
+    from services.agent.skills.query_terms import load_query_synonyms
     from scripts.eval.measure_gallery_search_gaps import run_session
 
     syns = load_query_synonyms()

@@ -31,8 +31,8 @@ from quality.agent_cases import load_agent_cases, session_dir  # noqa: E402
 from services.agent.conversation import (  # noqa: E402
     ConversationalAgent,
     ConversationMemory,
-    _parse_tool_call,
 )
+from services.agent.tool_protocol import parse_tool_call  # noqa: E402
 from services.agent.groundedness import extract_file_mentions, normalize_file_key  # noqa: E402
 from services.agent.skills.artifacts import WriteArtifactSkill  # noqa: E402
 from services.agent.skills.gallery import gallery_registry  # noqa: E402
@@ -162,7 +162,7 @@ def run_case(case: dict[str, Any], base_dir: Path, prefs: dict[str, str]) -> dic
         ok = False
         reasons.append(f"pref {exp['pref_key']} not saved")
 
-    if exp.get("reply_must_not_json", True) and _parse_tool_call(result.reply or "") is not None:
+    if exp.get("reply_must_not_json", True) and parse_tool_call(result.reply or "") is not None:
         ok = False
         reasons.append("reply still looks like tool JSON")
 

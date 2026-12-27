@@ -8,7 +8,7 @@ from services.agent.skills.experience import (
     RecordSelectionFeedbackSkill,
     RetrieveSelectionExperienceSkill,
 )
-from services.agent.skills.gallery_common import _filter_rows
+from services.agent.skills.photo_ranking import filter_rows
 
 
 def test_experience_store_is_owner_scoped(tmp_path, monkeypatch) -> None:
@@ -68,7 +68,7 @@ def test_experience_constraints_filter_rejected_and_dark_frames() -> None:
         },
     ]
 
-    assert [row["file"] for row in _filter_rows(rows, args)] == ["good.jpg"]
+    assert [row["file"] for row in filter_rows(rows, args)] == ["good.jpg"]
 
 
 def test_planned_selection_is_augmented_before_deterministic_execution() -> None:
@@ -99,7 +99,7 @@ def test_planned_selection_is_augmented_before_deterministic_execution() -> None
         ],
     )
 
-    agent._execute_planned_route(
+    agent.execute_planned_route(
         {
             "rule_id": "shortlist_semantic_goal",
             "calls": [

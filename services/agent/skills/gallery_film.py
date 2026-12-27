@@ -5,10 +5,39 @@ from pathlib import Path
 from typing import Any
 
 from services.agent.skills.base import SkillResult
-from services.agent.skills.gallery_common import (
-    _load_rows,
-    _resolve_photo_target,
-)
+from services.agent.skills.photo_rows import load_rows
+from utils.gallery_curation import read_gallery_curation
+
+
+def _unique_basenames(names: Any) -> list[str]:
+    if not isinstance(names, list):
+        return []
+    basenames = (Path(str(name or "").strip()).name for name in names)
+    return list(dict.fromkeys(name for name in basenames if name))
+
+
+def _resolve_photo_target(base_dir: str, args: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Resolve a single photo basename for per-photo skills, as ``(basename, error)``.
+
+    Priority: ``file`` → ``focus_file`` → single ``selected_files`` → single curation like
+    → first of ``last_files`` (recent search shortlist).
+    """
+    for key in ("file", "focus_file"):
+        raw = str(args.get(key) or "").strip()
+        if raw:
+            return Path(raw).name, None
+    selected = _unique_basenames(args.get("selected_files"))
+    if len(selected) == 1:
+        return selected[0], None
+    liked = _unique_basenames((read_gallery_curation(base_dir) or {}).get("selected_keys"))
+    if len(liked) == 1:
+        return liked[0], None
+    recent = _unique_basenames(args.get("last_files"))
+    if recent:
+        return recent[0], None
+    if selected or liked:
+        return None, "当前有多张选中；请先打开一张照片预览，再说「最适合这张的胶片风格」"
+    return None, "请先在 Gallery 打开或选中一张照片，再说「最适合这张的胶片风格」"
 
 
 class RecommendFilmForPhotoSkill:
@@ -46,7 +75,10 @@ class RecommendFilmForPhotoSkill:
         self._base_dir = base_dir
 
     def run(self, args: dict[str, Any]) -> SkillResult:
-        from services.film_recommend_service import find_row_by_file, recommend_film_for_row
+        from services.film_recommend_service import (
+            find_row_by_file,
+            recommend_film_for_row,
+        )
         from services.vibe_film_policy import session_vibe_payload_from_decision
         from utils.session_vibe import read_session_vibe, write_session_vibe
 
@@ -60,7 +92,7 @@ class RecommendFilmForPhotoSkill:
                 metadata={"reply_zh": msg},
             )
 
-        rows = _load_rows(self._base_dir)
+        rows = load_rows(self._base_dir)
         row = find_row_by_file(rows, target)
         if row is None:
             msg = f"在 analysis_results 中找不到「{target}」；请确认该图已完成分析"
@@ -126,8 +158,15 @@ class ApplyFilmVibeSkill:
         self._base_dir = base_dir
 
     def run(self, args: dict[str, Any]) -> SkillResult:
-        from services.vibe_film_policy import resolve_vibe_from_prompt, session_vibe_payload_from_decision
-        from utils.session_vibe import clear_session_vibe, read_session_vibe, write_session_vibe
+        from services.vibe_film_policy import (
+            resolve_vibe_from_prompt,
+            session_vibe_payload_from_decision,
+        )
+        from utils.session_vibe import (
+            clear_session_vibe,
+            read_session_vibe,
+            write_session_vibe,
+        )
 
         if bool(args.get("clear")):
             clear_session_vibe(self._base_dir)

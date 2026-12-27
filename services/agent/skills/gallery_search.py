@@ -1,36 +1,42 @@
 """Gallery search / stats / select / score-gap skills."""
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import dataclass, field
 from typing import Any
 
+from services.agent.gallery_search_defaults import load_search_recipes
 from services.agent.skills.base import SkillResult
-from services.agent.skills.gallery_common import (
-    _KNOWN_CATEGORIES,
-    _SEMANTIC_MIN_SIM,
-    _SORT_KEYS,
-    _caption,
-    _dim,
-    _expand_query_terms,
-    _filter_rows,
-    _is_boilerplate_reason,
-    _is_pipeline_tag,
-    _load_rows,
-    _matched_query_terms,
-    _maybe_dedupe,
-    _pick_why,
-    _query_hit_score,
-    _record,
-    _search_slow_shutter,
-    _semantic_gate_allows_auto_select,
-    _style_intent,
-    _text_blob,
+from services.agent.skills.clip_search import (
+    SEMANTIC_MIN_SIM,
     clip_rank_rows,
     hybrid_merge_rows,
-    query_requires_text_grounding,
-    semantic_fallback_rows,
     semantic_hybrid_enabled,
 )
-
+from services.agent.skills.photo_ranking import (
+    SORT_KEYS,
+    dedupe_rows,
+    filter_rows,
+    pick_why,
+)
+from services.agent.skills.photo_rows import (
+    KNOWN_CATEGORIES,
+    is_pipeline_tag,
+    load_rows,
+    passes_semantic_gate,
+    photo_caption,
+    photo_dim,
+    photo_record,
+    photo_text,
+)
+from services.agent.skills.query_terms import (
+    expand_query_terms,
+    matched_query_terms,
+    query_hit_score,
+    query_requires_text_grounding,
+)
+from services.agent.skills.slow_shutter import search_slow_shutter, wants_slow_shutter
+from utils.gallery_curation import read_gallery_curation, write_gallery_curation
 
 _RECIPE_ENUM = (
     "shortlist",
@@ -43,6 +49,84 @@ _RECIPE_ENUM = (
     "sort",
     "custom",
 )
+# Retrieval mode → recipe suffix, label without a recipe, and note for the user.
+_CLIP_LABELS = {
+    "hybrid": ("hybrid", "hybrid", "（标签/caption + CLIP 混合检索）"),
+    "clip": ("clip", "clip_text", "（文本无命中，CLIP 语义召回）"),
+}
+
+
+@dataclass
+class _Retrieval:
+    rows: list[dict[str, Any]]
+    mode: str  # recipe | text | hybrid | clip
+    clip_sims: dict[str, float] = field(default_factory=dict)
+    clip_meta: dict[str, Any] = field(default_factory=dict)
+
+
+def _limit(args: dict[str, Any], *, default: int) -> int:
+    try:
+        limit = int(args.get("limit") or default)
+    except (TypeError, ValueError):
+        limit = default
+    return max(1, min(100, limit))
+
+
+def _with_recipe_defaults(args: dict[str, Any]) -> dict[str, Any]:
+    """Merge the named recipe under the explicit args (incl. router-rich filters)."""
+    explicit = {key: value for key, value in args.items() if value is not None}
+    name = str(explicit.get("recipe") or "").strip()
+    recipe = dict(load_search_recipes().get(name) or {}) if name != "custom" else {}
+    if "default_limit" in recipe:
+        recipe["limit"] = recipe.pop("default_limit")
+    return {**recipe, **explicit}
+
+
+def _tag_counts(rows: list[dict[str, Any]]) -> Counter[str]:
+    return Counter(str(tag) for row in rows for tag in row.get("tags") or [])
+
+
+def _explain_no_hits(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], str]:
+    """Session facts that let the model explain an empty result without inventing photos."""
+    captions = [caption for caption in map(photo_caption, rows) if caption]
+    with_content = sum(
+        1
+        for row in rows
+        if photo_caption(row)
+        or any(str(t).strip() and not is_pipeline_tag(t) for t in row.get("tags") or [])
+    )
+    facts: dict[str, Any] = {
+        "categories": dict(
+            Counter(cat for r in rows if (cat := str(r.get("category") or "").strip()))
+        ),
+        "session_size": len(rows),
+        "vlm_content_count": with_content,
+        "pipeline_tags_only": with_content == 0,
+    }
+    if not with_content:
+        # Only pipeline labels exist: do not hand the model tag lists it can misquote
+        # as semantic content (AI_Best_* / stage3_skipped).
+        return {**facts, "tag_status": "not_available", "tags_empty": True}, (
+            f" No semantic hits. Session has {len(rows)} photo(s) but VLM content "
+            "tags/captions are not available (Stage2/Stage3 skip labels only). "
+            "Text search cannot match 鼓手/吉他手; re-run Stage3/VLM on keepers."
+        )
+    top_tags = [
+        {"tag": tag, "count": count} for tag, count in _tag_counts(rows).most_common(12)
+    ]
+    semantic_tags = [row for row in top_tags if not is_pipeline_tag(row["tag"])]
+    facts |= {
+        "tag_status": "available",
+        "top_tags": top_tags,
+        "semantic_tags": semantic_tags,
+        "caption_samples": [caption[:120] for caption in captions[:8]],
+        "tags_empty": not top_tags,
+    }
+    return facts, (
+        " No semantic hits for this query in tags/captions. "
+        f"Session has {with_content}/{len(rows)} photos with VLM content; "
+        f"semantic tags seen: {[row['tag'] for row in semantic_tags[:8]] or 'none'}."
+    )
 
 
 class GallerySearchSkill:
@@ -77,7 +161,7 @@ class GallerySearchSkill:
             },
             "category": {
                 "type": "string",
-                "enum": list(_KNOWN_CATEGORIES),
+                "enum": list(KNOWN_CATEGORIES),
                 "description": "Optional score-band bucket: best / keep / trash.",
             },
         },
@@ -88,9 +172,7 @@ class GallerySearchSkill:
         self._base_dir = base_dir
 
     def run(self, args: dict[str, Any]) -> SkillResult:
-        from services.agent.gallery_search_defaults import load_search_recipes
-
-        rows = _load_rows(self._base_dir)
+        rows = load_rows(self._base_dir)
         if not rows:
             return SkillResult(
                 ok=True,
@@ -98,237 +180,143 @@ class GallerySearchSkill:
                 metadata={"rows": [], "count": 0},
             )
 
-        # Merge named recipe defaults; explicit args (incl. router-rich filters) win.
-        filter_args = dict(args or {})
-        recipe_name = str(filter_args.get("recipe") or "").strip()
-        recipes = load_search_recipes()
-        if recipe_name and recipe_name in recipes and recipe_name != "custom":
-            base = {
-                k: v
-                for k, v in recipes[recipe_name].items()
-                if k not in ("default_limit",)
-            }
-            if filter_args.get("limit") is None and "default_limit" in recipes[recipe_name]:
-                base["limit"] = recipes[recipe_name]["default_limit"]
-            base["recipe"] = recipe_name
-            if "rationale" not in filter_args and recipes[recipe_name].get("rationale"):
-                base["rationale"] = recipes[recipe_name]["rationale"]
-            # Caller/router overrides win over recipe defaults.
-            for k, v in list(filter_args.items()):
-                if v is not None:
-                    base[k] = v
-            filter_args = base
+        args = _with_recipe_defaults(args)
+        query = str(args.get("query") or "").strip()
+        limit = _limit(args, default=20)
+        if wants_slow_shutter(query):
+            return search_slow_shutter(rows, base_dir=self._base_dir, limit=limit)
 
-        sort_by = str(filter_args.get("sort_by") or "overall")
-        if sort_by not in _SORT_KEYS:
+        sort_by = str(args.get("sort_by") or "")
+        if sort_by not in SORT_KEYS:
             sort_by = "overall"
-        ranking_weights = filter_args.get("ranking_weights")
-        selection_goal = filter_args.get("selection_goal")
-        try:
-            limit = int(filter_args.get("limit") or 20)
-        except (TypeError, ValueError):
-            limit = 20
-        limit = max(1, min(100, limit))
+        weights = args.get("ranking_weights")
+        goal = args.get("selection_goal")
+        goal_style = str(goal.get("style") or "") if isinstance(goal, dict) else ""
+        sort_label = f"{goal_style} composite" if weights and goal_style else sort_by
 
-        filter_args["_sort_by"] = sort_by
-        query = str(filter_args.get("query") or "").strip()
-        expanded = _expand_query_terms(query)
+        found = self._retrieve(rows, args, query=query, sort_by=sort_by, limit=limit)
+        recipe = str(args.get("recipe") or "custom")
+        rationale = str(args.get("rationale") or f"按 {sort_label} 排序")
+        if found.mode in _CLIP_LABELS:
+            suffix, standalone, note = _CLIP_LABELS[found.mode]
+            recipe = standalone if recipe == "custom" else f"{recipe}+{suffix}"
+            rationale += note
 
-        if query and _style_intent(query) == "slow_shutter":
-            return _search_slow_shutter(rows, base_dir=self._base_dir, limit=limit)
-
-        goal_style = (
-            str(selection_goal.get("style") or "")
-            if isinstance(selection_goal, dict)
-            else ""
-        )
-        sort_label = f"{goal_style} composite" if ranking_weights and goal_style else sort_by
-        recipe = str(filter_args.get("recipe") or "custom")
-        rationale = str(filter_args.get("rationale") or f"按 {sort_label} 排序")
-        raw_dedupe = filter_args.get("dedupe_burst")
         # Free-text agent searches should return visual choices, not adjacent burst frames.
         # Model-facing calls commonly provide only ``query`` + ``limit`` (no recipe), so
         # default those searches to dedupe while preserving an explicit router override.
-        dedupe = bool(raw_dedupe) if raw_dedupe is not None else bool(query)
+        dedupe = bool(args.get("dedupe_burst", query))
+        matched = dedupe_rows(found.rows) if dedupe else found.rows
 
-        # Aesthetic / category gates without the free-text clause.
-        structural = dict(filter_args)
-        structural.pop("query", None)
-        structural["_sort_by"] = sort_by
-        pool = _filter_rows(rows, structural)
-        pool_files = {str(r.get("file") or "") for r in pool if str(r.get("file") or "").strip()}
-        fail_closed_pool = bool(
-            structural.get("exclude_low_quality")
-            or structural.get("exclude_files")
-            or structural.get("min_exposure_control") is not None
-            or structural.get("min_technical") is not None
-            or structural.get("min_moment_peak") is not None
-            or structural.get("min_deliverable") is not None
-        )
-        retrieval_pool = pool if (pool or fail_closed_pool) else rows
-
-        text_hits: list[dict[str, Any]] = []
-        text_scores: dict[str, int] = {}
-        if query:
-            text_hits = _filter_rows(rows, filter_args)
-            for r in text_hits:
-                f = str(r.get("file") or "").strip()
-                if not f:
-                    continue
-                text_scores[f] = _query_hit_score(_text_blob(r), expanded)
-
-        clip_meta: dict[str, Any] = {}
-        clip_sims: dict[str, float] = {}
-        retrieval = "text" if query else "recipe"
-
-        if query and semantic_hybrid_enabled():
-            _ranked, clip_sims, clip_meta = clip_rank_rows(
-                retrieval_pool,
-                base_dir=self._base_dir,
-                query=query,
-                top_k=max(limit * 4, 32),
-                min_sim=0.0,
-            )
-            filtered = hybrid_merge_rows(
-                rows=pool if fail_closed_pool else rows,
-                text_hits=text_hits,
-                text_scores=text_scores,
-                clip_sims=clip_sims,
-                pool_files=pool_files,
-                sort_by=sort_by,
-                ranking_weights=ranking_weights,
-                min_sim=_SEMANTIC_MIN_SIM,
-                allow_clip_only=(
-                    not query_requires_text_grounding(query) or not text_hits
-                ),
-            )
-            if filtered:
-                retrieval = "hybrid" if text_hits and clip_sims else ("clip" if clip_sims else "text")
-                if retrieval == "hybrid":
-                    recipe = f"{recipe}+hybrid" if recipe != "custom" else "hybrid"
-                    rationale = f"{rationale}（标签/caption + CLIP 混合检索）"
-                elif retrieval == "clip":
-                    recipe = f"{recipe}+clip" if recipe != "custom" else "clip_text"
-                    rationale = f"{rationale}（文本无命中，CLIP 语义召回）"
-        elif query:
-            filtered = list(text_hits)
-            if not filtered:
-                clip_rows, clip_meta = semantic_fallback_rows(
-                    retrieval_pool,
-                    base_dir=self._base_dir,
-                    query=query,
-                    limit=limit,
-                )
-                if clip_rows:
-                    filtered = clip_rows
-                    retrieval = "clip"
-                    recipe = f"{recipe}+clip" if recipe != "custom" else "clip_text"
-                    rationale = f"{rationale}（文本无命中，改用 CLIP 语义召回）"
-        else:
-            filtered = list(pool)
-
-        count_before_dedupe = len(filtered)
-        filtered = _maybe_dedupe(filtered, self._base_dir, dedupe)
-        dedupe_removed_count = count_before_dedupe - len(filtered)
-
-        top_rows = filtered[:limit]
+        terms = expand_query_terms(query)
         top = []
-        pick_reasons: list[dict[str, str]] = []
-        for r in top_rows:
-            fname = str(r.get("file") or "").strip()
-            clip_sim = clip_sims.get(fname) if fname else None
-            matched = _matched_query_terms(r, expanded) if expanded else []
-            why = _pick_why(
-                r,
-                sort_by=sort_by,
-                recipe=recipe,
-                ranking_weights=ranking_weights,
-                clip_sim=clip_sim,
-                matched_terms=matched or None,
-            )
-            extra: dict[str, Any] = {"why": why}
+        for row in matched[:limit]:
+            clip_sim = found.clip_sims.get(str(row.get("file") or "").strip())
+            hits = matched_query_terms(photo_text(row), terms)
+            extra: dict[str, Any] = {
+                "why": pick_why(
+                    row,
+                    sort_by=sort_by,
+                    recipe=recipe,
+                    ranking_weights=weights,
+                    clip_sim=clip_sim,
+                    matched_terms=hits,
+                )
+            }
             if clip_sim is not None:
-                extra["clip_sim"] = round(float(clip_sim), 4)
-            if matched:
-                extra["matched_terms"] = matched
-            rec = _record(r, extra=extra)
-            top.append(rec)
-            if rec.get("file"):
-                pick_reasons.append({"file": str(rec["file"]), "why": why})
-        files = [str(r["file"]) for r in top if r.get("file")]
+                extra["clip_sim"] = round(clip_sim, 4)
+            if hits:
+                extra["matched_terms"] = hits
+            top.append(photo_record(row, extra=extra))
+
+        named = [record for record in top if record["file"]]
         summary = (
-            f"{len(filtered)} photo(s) matched; showing top {len(top)} by {sort_label}."
-            f" recipe={recipe}. retrieval={retrieval}. {rationale}"
+            f"{len(matched)} photo(s) matched; showing top {len(top)} by {sort_label}."
+            f" recipe={recipe}. retrieval={found.mode}. {rationale}"
         )
         meta: dict[str, Any] = {
             "rows": top,
-            "count": len(filtered),
-            "files": files,
+            "count": len(matched),
+            "files": [str(record["file"]) for record in named],
             "ui_action": "search",
-            "query_terms": expanded[:24],
+            "query_terms": terms[:24],
             "recipe": recipe,
             "rationale": rationale,
             "sort_by": sort_label,
-            "pick_reasons": pick_reasons,
-            "retrieval": retrieval,
+            "pick_reasons": [{"file": str(r["file"]), "why": r["why"]} for r in named],
+            "retrieval": found.mode,
             "dedupe_burst": dedupe,
-            "dedupe_removed_count": dedupe_removed_count,
+            "dedupe_removed_count": len(found.rows) - len(matched),
         }
-        if isinstance(selection_goal, dict):
-            meta["selection_goal"] = selection_goal
-        if isinstance(ranking_weights, dict):
-            meta["ranking_weights"] = ranking_weights
-        if clip_meta.get("attempted"):
-            meta["semantic_hybrid" if retrieval == "hybrid" else "semantic_fallback"] = clip_meta
-        if not filtered:
-            # Help the model explain empty results without inventing photos / fake tags.
-            tag_counts: dict[str, int] = {}
-            cat_counts: dict[str, int] = {}
-            captions: list[str] = []
-            vlm_content = 0
-            for r in rows:
-                cat = str(r.get("category") or "").strip()
-                if cat:
-                    cat_counts[cat] = cat_counts.get(cat, 0) + 1
-                row_tags = [str(t).strip() for t in (r.get("tags") or []) if str(t).strip()]
-                for tk in row_tags:
-                    tag_counts[tk] = tag_counts.get(tk, 0) + 1
-                sem_tags = [t for t in row_tags if not _is_pipeline_tag(t)]
-                cap = _caption(r).strip()
-                content_cap = cap and not _is_boilerplate_reason(cap)
-                if sem_tags or content_cap:
-                    vlm_content += 1
-                if content_cap and len(captions) < 8:
-                    captions.append(cap[:120])
-            top_tags = sorted(tag_counts.items(), key=lambda kv: kv[1], reverse=True)[:12]
-            semantic_tags = [(k, v) for k, v in top_tags if not _is_pipeline_tag(k)]
-            pipeline_only = vlm_content == 0
-            meta["categories"] = cat_counts
-            meta["session_size"] = len(rows)
-            meta["vlm_content_count"] = vlm_content
-            meta["pipeline_tags_only"] = pipeline_only
-            # Data-layer guard: when only pipeline labels exist, do not hand the model
-            # tag lists it can misquote as semantic content (AI_Best_* / stage3_skipped).
-            if pipeline_only:
-                meta["tag_status"] = "not_available"
-                meta["tags_empty"] = True
-                summary += (
-                    f" No semantic hits. Session has {len(rows)} photo(s) but VLM content "
-                    "tags/captions are not available (Stage2/Stage3 skip labels only). "
-                    "Text search cannot match 鼓手/吉他手; re-run Stage3/VLM on keepers."
-                )
-            else:
-                meta["tag_status"] = "available"
-                meta["top_tags"] = [{"tag": k, "count": v} for k, v in top_tags]
-                meta["semantic_tags"] = [{"tag": k, "count": v} for k, v in semantic_tags[:12]]
-                meta["caption_samples"] = captions
-                meta["tags_empty"] = not bool(top_tags)
-                summary += (
-                    " No semantic hits for this query in tags/captions. "
-                    f"Session has {vlm_content}/{len(rows)} photos with VLM content; "
-                    f"semantic tags seen: {[t[0] for t in semantic_tags[:8]] or 'none'}."
-                )
+        if isinstance(goal, dict):
+            meta["selection_goal"] = goal
+        if isinstance(weights, dict):
+            meta["ranking_weights"] = weights
+        if found.clip_meta.get("attempted"):
+            key = "semantic_hybrid" if found.mode == "hybrid" else "semantic_fallback"
+            meta[key] = found.clip_meta
+        if not matched:
+            facts, note = _explain_no_hits(rows)
+            meta |= facts
+            summary += note
         return SkillResult(ok=True, output=summary, metadata=meta)
+
+    def _retrieve(
+        self,
+        rows: list[dict[str, Any]],
+        args: dict[str, Any],
+        *,
+        query: str,
+        sort_by: str,
+        limit: int,
+    ) -> _Retrieval:
+        """Structured filters only, or tag/caption hits merged with CLIP for free text."""
+        # Aesthetic / category gates without the free-text clause.
+        pool = filter_rows(rows, {**args, "query": None}, sort_by=sort_by)
+        if not query:
+            return _Retrieval(pool, "recipe")
+
+        text_hits = filter_rows(rows, args, sort_by=sort_by)
+        # Hard quality gates must never be widened by CLIP; softer ones may be when empty.
+        fail_closed = any(args.get(k) for k in ("exclude_low_quality", "exclude_files")) or any(
+            args.get(k) is not None
+            for k in ("min_exposure_control", "min_technical", "min_moment_peak", "min_deliverable")
+        )
+        clip_pool = pool if (pool or fail_closed) else rows
+
+        if not semantic_hybrid_enabled():
+            if text_hits:
+                return _Retrieval(text_hits, "text")
+            clip_rows, _, clip_meta = clip_rank_rows(
+                clip_pool,
+                base_dir=self._base_dir,
+                query=query,
+                top_k=limit,
+                min_sim=SEMANTIC_MIN_SIM,
+            )
+            return _Retrieval(clip_rows, "clip" if clip_rows else "text", clip_meta=clip_meta)
+
+        _, clip_sims, clip_meta = clip_rank_rows(
+            clip_pool, base_dir=self._base_dir, query=query, top_k=max(limit * 4, 32)
+        )
+        terms = expand_query_terms(query)
+        merged = hybrid_merge_rows(
+            rows=pool if fail_closed else rows,
+            text_hits=text_hits,
+            text_scores={
+                str(r.get("file") or "").strip(): query_hit_score(photo_text(r), terms)
+                for r in text_hits
+            },
+            clip_sims=clip_sims,
+            pool_files={str(r["file"]) for r in pool if str(r.get("file") or "").strip()},
+            sort_by=sort_by,
+            ranking_weights=args.get("ranking_weights"),
+            allow_clip_only=not query_requires_text_grounding(query) or not text_hits,
+        )
+        mode = "text"
+        if merged and clip_sims:
+            mode = "hybrid" if text_hits else "clip"
+        return _Retrieval(merged, mode, clip_sims, clip_meta)
 
 
 class GalleryStatsSkill:
@@ -343,37 +331,26 @@ class GalleryStatsSkill:
         self._base_dir = base_dir
 
     def run(self, args: dict[str, Any]) -> SkillResult:
-        rows = _load_rows(self._base_dir)
+        rows = load_rows(self._base_dir)
         total = len(rows)
         if total == 0:
             return SkillResult(ok=True, output="No analyzed photos found in this session.", metadata={"total": 0})
 
-        by_category: dict[str, int] = {}
-        buckets = {"0-60": 0, "60-90": 0, "90-100": 0}
-        tag_counts: dict[str, int] = {}
-        score_sum = 0.0
-        for r in rows:
-            cat = str(r.get("category") or "uncategorized")
-            by_category[cat] = by_category.get(cat, 0) + 1
-            s = _dim(r, "overall")
-            score_sum += s
-            if s >= 90:
-                buckets["90-100"] += 1
-            elif s >= 60:
-                buckets["60-90"] += 1
-            else:
-                buckets["0-60"] += 1
-            for t in r.get("tags") or []:
-                tk = str(t)
-                tag_counts[tk] = tag_counts.get(tk, 0) + 1
-
-        top_tags = sorted(tag_counts.items(), key=lambda kv: kv[1], reverse=True)[:10]
+        scores = [photo_dim(row, "overall") for row in rows]
+        by_category = dict(Counter(str(row.get("category") or "uncategorized") for row in rows))
+        buckets = {
+            "0-60": sum(score < 60 for score in scores),
+            "60-90": sum(60 <= score < 90 for score in scores),
+            "90-100": sum(score >= 90 for score in scores),
+        }
         meta = {
             "total": total,
-            "mean_overall": round(score_sum / total, 1),
+            "mean_overall": round(sum(scores) / total, 1),
             "by_category": by_category,
             "score_buckets": buckets,
-            "top_tags": [{"tag": k, "count": v} for k, v in top_tags],
+            "top_tags": [
+                {"tag": tag, "count": count} for tag, count in _tag_counts(rows).most_common(10)
+            ],
         }
         summary = (
             f"{total} analyzed photos; mean overall {meta['mean_overall']}. "
@@ -403,7 +380,7 @@ class ExplainPhotoSkill:
         query = str(args.get("file") or "").strip()
         if not query:
             return SkillResult(ok=False, error="'file' must be a non-empty string")
-        rows = _load_rows(self._base_dir)
+        rows = load_rows(self._base_dir)
         ql = query.lower()
 
         exact = [r for r in rows if str(r.get("file") or "").lower() == ql]
@@ -417,7 +394,7 @@ class ExplainPhotoSkill:
                 error=f"{len(substr)} photos match {query!r}; be more specific",
                 metadata={"candidates": names},
             )
-        rec = _record(substr[0])
+        rec = photo_record(substr[0])
         summary = (
             f"{rec['file']}: overall {rec['overall_score']} "
             f"(E {rec['energy']} / T {rec['technical']} / C {rec['composition']}), "
@@ -454,29 +431,14 @@ class GallerySelectSkill:
         self._base_dir = base_dir
 
     def run(self, args: dict[str, Any]) -> SkillResult:
-        from utils.gallery_curation import read_gallery_curation, write_gallery_curation
-
         files = [str(f).strip() for f in (args.get("files") or []) if str(f).strip()]
         if not files:
             return SkillResult(ok=False, error="'files' must be a non-empty list of basenames")
 
-        rows_by_file = {
-            str(row.get("file") or ""): row for row in _load_rows(self._base_dir)
-        }
-        known = set(rows_by_file)
-        valid = [
-            file_id
-            for file_id in files
-            if file_id in known
-            and _semantic_gate_allows_auto_select(rows_by_file[file_id])
-        ]
-        missing = [f for f in files if f not in known]
-        blocked = [
-            file_id
-            for file_id in files
-            if file_id in known
-            and not _semantic_gate_allows_auto_select(rows_by_file[file_id])
-        ]
+        rows = {str(row.get("file") or ""): row for row in load_rows(self._base_dir)}
+        missing = [f for f in files if f not in rows]
+        blocked = [f for f in files if f in rows and not passes_semantic_gate(rows[f])]
+        valid = [f for f in files if f in rows and f not in blocked]
         if not valid:
             return SkillResult(
                 ok=False,
@@ -484,18 +446,13 @@ class GallerySelectSkill:
                 metadata={"missing": missing, "semantic_gate_blocked": blocked},
             )
 
-        replace = True if args.get("replace") is None else bool(args.get("replace"))
-        existing = read_gallery_curation(self._base_dir) or {}
-        prev_keys = [
-            key
-            for key in (existing.get("selected_keys") or [])
-            if key in rows_by_file
-            and _semantic_gate_allows_auto_select(rows_by_file[key])
-        ]
-        keys = valid if replace else list(dict.fromkeys([*prev_keys, *valid]))
+        keys = valid
+        if args.get("replace") is not None and not args["replace"]:
+            existing = (read_gallery_curation(self._base_dir) or {}).get("selected_keys") or []
+            kept = [f for f in existing if f in rows and passes_semantic_gate(rows[f])]
+            keys = list(dict.fromkeys([*kept, *valid]))
 
-        written = write_gallery_curation(self._base_dir, selected_keys=keys)
-        if written is None:
+        if write_gallery_curation(self._base_dir, selected_keys=keys) is None:
             return SkillResult(ok=False, error="failed to write gallery_curation.json")
 
         ignored = len(missing) + len(blocked)
@@ -516,6 +473,7 @@ class GallerySelectSkill:
                 "ui_action": "reload_curation",
             },
         )
+
 
 class MarkScoreGapSkill:
     name = "mark_score_gap"
@@ -540,21 +498,17 @@ class MarkScoreGapSkill:
     def run(self, args: dict[str, Any]) -> SkillResult:
         min_t = float(args.get("min_technical") if args.get("min_technical") is not None else 7.5)
         max_c = float(args.get("max_composition") if args.get("max_composition") is not None else 6.5)
-        try:
-            limit = int(args.get("limit") or 30)
-        except (TypeError, ValueError):
-            limit = 30
-        limit = max(1, min(100, limit))
+        limit = _limit(args, default=30)
         select = True if args.get("select") is None else bool(args.get("select"))
 
-        rows = _load_rows(self._base_dir)
+        rows = load_rows(self._base_dir)
         hit = [
             r
             for r in rows
-            if _dim(r, "technical") >= min_t and _dim(r, "composition") <= max_c
+            if photo_dim(r, "technical") >= min_t and photo_dim(r, "composition") <= max_c
         ]
-        hit.sort(key=lambda r: (_dim(r, "technical") - _dim(r, "composition")), reverse=True)
-        top = [_record(r) for r in hit[:limit]]
+        hit.sort(key=lambda r: (photo_dim(r, "technical") - photo_dim(r, "composition")), reverse=True)
+        top = [photo_record(r) for r in hit[:limit]]
         files = [str(r["file"]) for r in top if r.get("file")]
 
         selected_keys: list[str] = []

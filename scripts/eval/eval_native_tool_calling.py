@@ -26,7 +26,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from services.agent.chat_backend import build_chat_fn, content_from_assistant_message
-from services.agent.conversation import _parse_tool_call
+from services.agent.tool_protocol import parse_tool_call
 from services.agent.skills.gallery import gallery_registry
 from services.agent.skills.memory import register_memory_skills
 from utils.config_loader import ConfigLoader
@@ -134,7 +134,7 @@ def _run_mode(
             except Exception as exc:  # transport / HTTP
                 err = str(exc)
             latency_ms = (time.perf_counter() - t0) * 1000.0
-            parsed = _parse_tool_call(raw) if raw else None
+            parsed = parse_tool_call(raw) if raw else None
             # Native path already bridges tool_calls → text JSON via ChatFn; also
             # accept empty content as fail.
             tool = parsed["tool"] if parsed else None

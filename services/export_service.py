@@ -6,13 +6,16 @@ Moved out of ``api.gallery_routes`` so workers do not import the route module.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -34,11 +37,25 @@ from services.gallery_runtime import (
     resolve_gallery_image_path,
     runtime_base_dir,
 )
-from services.optical_params import OpticalConsoleParams, parse_optical_console
+from services.optical_params import parse_optical_console
 from services.path_service import PathResolver
+from services.vibe_film_policy import (
+    FILM_VARIANT_SESSION_VIBE,
+    effective_film_variant_for_export,
+    session_vibe_is_matched,
+)
+from utils.export_feedback import append_export_feedback_event
+from utils.json_safe import json_safe
+from utils.runtime_paths import runtime_dir
+from utils.session_vibe import read_session_vibe
+
+logger = logging.getLogger(__name__)
 
 # 批量导出 JPEG 默认套用的胶片型号（预览 / alternate 等非显式胶片分支）。
 _DEFAULT_EXPORT_JPEG_FILM = "film_cinestill_800t"
+# 与 Lab 浏览器缓存隔离；改动渲染结果时要换 tag，避免命中旧版缓存条目。
+_PREVIEW_CACHE_TAG = "exportFilmV17"
+_RAW_CACHE_TAG = "exportFilmRawDevelopV2"
 
 
 class ExportImageSpec(BaseModel):
@@ -106,11 +123,7 @@ def _export_processing_opts() -> dict[str, int | bool]:
 
 def _export_specs_list(req: ExportRequest) -> list[ExportImageSpec]:
     """Prefer structured ``items``; fall back to legacy ``images`` basename list."""
-    if req.items is not None and len(req.items) > 0:
-        return req.items
-    if req.images:
-        return [ExportImageSpec(file=f) for f in req.images]
-    return []
+    return req.items or [ExportImageSpec(file=f) for f in req.images]
 
 
 def _copy_raw_with_apfs_clone(src: Path, dest: Path) -> str:
@@ -132,6 +145,317 @@ def _copy_raw_with_apfs_clone(src: Path, dest: Path) -> str:
         return "copy"
 
 
+class _Source(NamedTuple):
+    path: Path
+    variant: str
+    tag: str
+
+
+@dataclass(frozen=True)
+class _ExportDirs:
+    """``…/session/exported_images/export_*``, next to ``Previews`` rather than inside it."""
+
+    root: Path
+    jpeg: Path
+    raw: Path
+    graded: Path
+
+    @classmethod
+    def create(cls, base_dir: str, *, with_graded: bool) -> _ExportDirs:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        root = Path(base_dir).parent / "exported_images" / f"export_{stamp}"
+        dirs = cls(
+            root,
+            root / EXPORT_DIR_JPEG,
+            root / EXPORT_DIR_RAW_COPY,
+            root / EXPORT_DIR_GRADED_FROM_RAW,
+        )
+        for path in (dirs.jpeg, dirs.raw, *([dirs.graded] if with_graded else [])):
+            path.mkdir(parents=True, exist_ok=True)
+        return dirs
+
+
+class _ImageExport:
+    """One requested image with its film variant, adjustments and source files resolved."""
+
+    def __init__(self, spec: ExportImageSpec, batch: _BatchExport) -> None:
+        self.spec = spec
+        self.name = spec.file
+        clean = Path(PathResolver._strip_resource_fork_name(spec.file))
+        self.dest_name = clean.name
+        self.stem = clean.stem
+        self.optical = parse_optical_console(json.dumps(spec.optical)) if spec.optical else None
+
+        requested = (spec.film_variant or "").strip()
+        self.adjustments: EditAdjustments | None = None
+        self.variant: str | None
+        if requested == AUTOMATED_VARIANT_ID:
+            known = EditAdjustments().as_dict()
+            self.adjustments = EditAdjustments(
+                **{k: float(v) for k, v in (spec.automated_adjust or {}).items() if k in known}
+            )
+            self.variant = AUTOMATED_VARIANT_ID
+        else:
+            self.variant = effective_film_variant_for_export(
+                spec_film_variant=spec.film_variant,
+                session_vibe=batch.session_vibe,
+                use_session_vibe=batch.req.use_session_vibe,
+            )
+        self.unknown_variant = bool(requested) and requested not in (
+            *FILM_VARIANT_IDS,
+            AUTOMATED_VARIANT_ID,
+            FILM_VARIANT_SESSION_VIBE,
+        )
+        self.render_variant = self.variant or _DEFAULT_EXPORT_JPEG_FILM
+
+    def resolve_files(self, resolver: PathResolver) -> None:
+        quoted = (self.spec.film_source_path_quoted or "").strip()
+        explicit = resolve_gallery_image_path(quoted) if quoted else None
+        raw = resolve_film_catalog_paths(resolver, self.name, explicit_source=explicit).get("raw")
+        self.raw = raw if raw and raw.is_file() else None
+
+        sources: list[_Source] = []
+        if self.variant and explicit and explicit.is_file() and not is_raw_path(explicit):
+            sources.append(_Source(explicit, self.variant, "film_source"))
+        quoted = (self.spec.alternate_jpeg_path_quoted or "").strip()
+        alternate = resolve_gallery_image_path(quoted) if quoted else None
+        if alternate and alternate.is_file() and not is_raw_path(alternate):
+            sources.append(_Source(alternate, _DEFAULT_EXPORT_JPEG_FILM, "alternate"))
+        sources += [
+            _Source(path, self.render_variant, tag)
+            for path, tag in resolve_film_sources_for_export(
+                resolver, self.name, explicit_source=explicit
+            )
+        ]
+        # A file reachable by several routes is tried once, by its first route.
+        unique: dict[str, _Source] = {}
+        for source in sources:
+            unique.setdefault(str(source.path.resolve()), source)
+        self.sources = list(unique.values())
+
+
+class _BatchExport:
+    """State of one export request: options, output folders, counters and errors."""
+
+    def __init__(self, req: ExportRequest, base_dir: str, *, prewarm_only: bool) -> None:
+        self.req = req
+        self.base_dir = base_dir
+        self.prewarm_only = prewarm_only
+        self.opts = _export_processing_opts()
+        self.from_raw = bool(self.opts["export_film_from_raw"])
+        self.resolver = path_resolver(base_dir)
+        self.session_dir, self.raw_hint = self.resolver.session_and_raw_hint()
+        self.dirs = (
+            None if prewarm_only else _ExportDirs.create(base_dir, with_graded=self.from_raw)
+        )
+        self.film_cache = runtime_dir(base_dir, create=True) / "film_export_cache"
+
+        self.session_vibe = read_session_vibe(base_dir) if req.use_session_vibe else None
+        vibe = self.session_vibe if session_vibe_is_matched(self.session_vibe) else None
+        self.session_variant = str((vibe or {}).get("film_variant") or "").strip()
+        try:
+            self.session_intensity = float((vibe or {}).get("intensity") or 1.0)
+        except (TypeError, ValueError):
+            self.session_intensity = 1.0
+
+        self.jpeg_count = 0
+        self.raw_count = 0
+        self.graded_count = 0
+        self.errors: list[str] = []
+        self.feedback: list[dict[str, object]] = []
+
+    def run(
+        self,
+        specs: list[ExportImageSpec],
+        progress_callback: Callable[[int, int, str], None] | None,
+    ) -> dict[str, object]:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="gallery-export") as pool:
+            for done, spec in enumerate(specs, start=1):
+                try:
+                    self._export_image(spec, pool)
+                except Exception as e:
+                    self.errors.append(f"{spec.file}: {e}")
+                if progress_callback is not None:
+                    try:
+                        progress_callback(done, len(specs), spec.file)
+                    except Exception:
+                        pass
+        if self.dirs and self.feedback:
+            self._record_feedback(self.dirs)
+        return self._response()
+
+    def _export_image(self, spec: ExportImageSpec, pool: ThreadPoolExecutor) -> None:
+        image = _ImageExport(spec, self)
+        if image.unknown_variant and not image.variant:
+            self.errors.append(f"{image.name}: 未知胶片型号 {spec.film_variant}")
+        image.resolve_files(self.resolver)
+
+        # Preview and RAW develop are independent; render them side by side.
+        preview = pool.submit(self._render_preview, image)
+        graded = pool.submit(self._render_graded_raw, image) if self.from_raw else None
+
+        jpeg_done, errors = preview.result()
+        self.errors += errors
+        self.jpeg_count += jpeg_done
+        graded_done = False
+        if graded is not None:
+            error = graded.result()
+            graded_done = error is None
+            if error:
+                self.errors.append(error)
+            self.graded_count += graded_done
+
+        raw_done = False
+        if image.raw is None:
+            self.errors.append(f"{image.name}: RAW 未找到（{self._raw_lookup_hint(image)}）")
+        elif self.dirs:
+            _copy_raw_with_apfs_clone(image.raw, self.dirs.raw / image.raw.name)
+            self.raw_count += 1
+            raw_done = True
+
+        if jpeg_done or raw_done or graded_done:
+            self.feedback.append(
+                self._feedback_row(image, jpeg=jpeg_done, raw=raw_done, graded=graded_done)
+            )
+
+    def _raw_lookup_hint(self, image: _ImageExport) -> str:
+        hint = f"raw_dir={self.raw_hint}" if self.raw_hint else "无 raw_dir 提示"
+        return f"session={self.session_dir} {hint} stem={image.stem}"
+
+    def _render_preview(self, image: _ImageExport) -> tuple[bool, list[str]]:
+        """Render the JPEG from the first source that works."""
+        errors: list[str] = []
+        for source in image.sources:
+            error = self._render(
+                image,
+                source.path,
+                source.variant,
+                dest_dir=self.dirs.jpeg if self.dirs else None,
+                max_side=self.opts["export_film_jpeg_max_side"],
+                cache_tag=_PREVIEW_CACHE_TAG,
+            )
+            if error is None:
+                return True, errors
+            errors.append(f"{image.name} [{source.tag}]: {error}")
+
+        if not image.sources:
+            reason = "无可用于胶片导出的源图（无预览 / 无有效路径）"
+        elif image.unknown_variant:
+            reason = f"未知胶片型号 {image.spec.film_variant}，且所有候选源均未成功导出"
+        else:
+            reason = "胶片导出失败（已尝试全部候选源）"
+        return False, [*errors, f"{image.name}: {reason}"]
+
+    def _render_graded_raw(self, image: _ImageExport) -> str | None:
+        """Develop the RAW with the film look. Returns an error, or ``None`` on success."""
+        if image.raw is None:
+            return f"{image.name}: graded_from_raw 跳过（RAW 未找到 {self._raw_lookup_hint(image)}）"
+        error = self._render(
+            image,
+            image.raw,
+            image.render_variant,
+            dest_dir=self.dirs.graded if self.dirs else None,
+            max_side=self.opts["export_film_raw_max_side"],
+            cache_tag=_RAW_CACHE_TAG,
+            raw_half_size=bool(self.opts["export_film_raw_half_size"]),
+        )
+        return f"{image.name} [graded_from_raw]: {error}" if error else None
+
+    def _render(
+        self,
+        image: _ImageExport,
+        src: Path,
+        variant: str,
+        *,
+        dest_dir: Path | None,
+        max_side: int,
+        cache_tag: str,
+        raw_half_size: bool = False,
+    ) -> str | None:
+        """Render into the film cache and copy to ``dest_dir``. Returns an error or ``None``."""
+        if not src.is_file():
+            return "源图不是有效文件"
+        if variant not in FILM_VARIANT_IDS and variant != AUTOMATED_VARIANT_ID:
+            return f"未知胶片型号 {variant}"
+        if not path_allowed_for_film_render(src, self.resolver):
+            return "胶片源路径不允许"
+        try:
+            cached = render_film_to_cache(
+                src_path=src,
+                variant_id=variant,
+                rotate=image.spec.rotate,
+                max_side=int(max_side),
+                cache_root=self.film_cache,
+                cache_key_extra=cache_tag,
+                optical=image.optical,
+                adjustments=image.adjustments if variant == AUTOMATED_VARIANT_ID else None,
+                intensity=self.session_intensity if variant == self.session_variant else 1.0,
+                raw_half_size=raw_half_size,
+                jpeg_quality=int(self.opts["export_film_jpeg_quality"]),
+                jpeg_subsampling=int(self.opts["export_film_jpeg_subsampling"]),
+            )
+            if dest_dir is not None:
+                shutil.copy2(cached, dest_dir / image.dest_name)
+        except Exception as e:
+            return str(e)
+        return None
+
+    def _feedback_row(
+        self, image: _ImageExport, *, jpeg: bool, raw: bool, graded: bool
+    ) -> dict[str, object]:
+        spec = image.spec
+        optional = {
+            "film_variant": (spec.film_variant or "").strip(),
+            "film_variant_effective": image.variant or self.session_variant,
+            "film_source_path_quoted": (spec.film_source_path_quoted or "").strip(),
+            "alternate_jpeg_path_quoted": (spec.alternate_jpeg_path_quoted or "").strip(),
+            "automated_adjust": image.adjustments and image.adjustments.as_dict(),
+            "optical": spec.optical and dict(spec.optical),
+        }
+        return {
+            "file": image.name,
+            "rotate": int(spec.rotate or 0),
+            "jpeg_exported": jpeg,
+            "raw_copied": raw,
+            "graded_from_raw": graded,
+            **{key: value for key, value in optional.items() if value},
+        }
+
+    def _record_feedback(self, dirs: _ExportDirs) -> None:
+        try:
+            append_export_feedback_event(
+                self.base_dir,
+                category=str(self.req.category or "unknown"),
+                use_session_vibe=self.req.use_session_vibe,
+                session_vibe_film_variant=self.session_variant or None,
+                export_path=str(dirs.root),
+                items=self.feedback,
+            )
+        except Exception:
+            logger.exception("append_export_feedback_event failed base_dir=%s", self.base_dir)
+
+    def _response(self) -> dict[str, object]:
+        resp: dict[str, object] = {
+            "success": bool(self.jpeg_count or self.raw_count or self.graded_count),
+            "count": self.jpeg_count,
+            "count_jpeg": self.jpeg_count,
+            "count_raw": self.raw_count,
+            "count_graded_from_raw": self.graded_count,
+            "export_film_from_raw": self.from_raw,
+            "use_session_vibe": self.req.use_session_vibe,
+            "session_vibe": self.session_vibe,
+            "prewarm_only": self.prewarm_only,
+            "errors": self.errors or None,
+        }
+        if self.dirs:
+            resp["export_path"] = str(self.dirs.root)
+            resp["jpeg_folder"] = str(self.dirs.jpeg)
+            resp["raw_folder"] = str(self.dirs.raw)
+            if self.from_raw:
+                resp["graded_from_raw_folder"] = str(self.dirs.graded)
+        return resp
+
+
 def export_images_impl(
     req: ExportRequest,
     *,
@@ -139,344 +463,14 @@ def export_images_impl(
     progress_callback: Callable[[int, int, str], None] | None = None,
     prewarm_only: bool = False,
 ):
+    """Export a batch: film JPEG per image, RAW copy, and optionally a graded RAW develop.
+
+    ``prewarm_only`` renders into the film cache without creating an export folder.
+    """
     specs = _export_specs_list(req)
     if not specs:
         from fastapi.responses import JSONResponse
 
         return JSONResponse({"success": False, "error": "没有选择图片"}, status_code=400)
-    base_dir = base_dir or runtime_base_dir()
-    resolver = path_resolver(base_dir)
-    session_dir, raw_hint = resolver.session_and_raw_hint()
-    export_opts = _export_processing_opts()
-    from services.vibe_film_policy import (
-        effective_film_variant_for_export,
-        session_vibe_is_matched,
-    )
-    from utils.session_vibe import read_session_vibe
-
-    session_vibe = read_session_vibe(base_dir) if req.use_session_vibe else None
-    # 与 Previews 同级：…/session/exported_images/export_*（不再放在 Previews 下）
-    export_base = Path(base_dir).parent / "exported_images"
-    export_root: Path | None = None
-    jpeg_dir: Path | None = None
-    raw_out: Path | None = None
-    graded_dir: Path | None = None
-    if not prewarm_only:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        export_root = export_base / f"export_{timestamp}"
-        jpeg_dir = export_root / EXPORT_DIR_JPEG
-        raw_out = export_root / EXPORT_DIR_RAW_COPY
-        graded_dir = export_root / EXPORT_DIR_GRADED_FROM_RAW
-        jpeg_dir.mkdir(parents=True, exist_ok=True)
-        raw_out.mkdir(parents=True, exist_ok=True)
-        if export_opts["export_film_from_raw"]:
-            graded_dir.mkdir(parents=True, exist_ok=True)
-
-    # 与 Lab 浏览器缓存隔离；cache_key_extra 避免命中旧版/错误缓存条目。
-    from utils.runtime_paths import runtime_dir as previews_runtime_dir
-
-    film_export_cache = previews_runtime_dir(base_dir, create=True) / "film_export_cache"
-    _EXPORT_FILM_CACHE_TAG = "exportFilmV17"
-    _EXPORT_RAW_CACHE_TAG = "exportFilmRawDevelopV2"
-
-    def _render_film_to_jpeg(
-        src: Path,
-        dest_basename: str,
-        variant_id: str,
-        rotate_deg: int,
-        *,
-        dest_dir: Path | None,
-        max_side: int,
-        cache_tag: str,
-        adjustments: EditAdjustments | None = None,
-        optical: OpticalConsoleParams | None = None,
-        intensity: float = 1.0,
-        raw_half_size: bool = False,
-    ) -> str | None:
-        """Return error message or None on success."""
-        if not src.is_file():
-            return "源图不是有效文件"
-        if variant_id not in FILM_VARIANT_IDS and variant_id != AUTOMATED_VARIANT_ID:
-            return f"未知胶片型号 {variant_id}"
-        if not path_allowed_for_film_render(src, resolver):
-            return "胶片源路径不允许"
-        try:
-            cached = render_film_to_cache(
-                src_path=src,
-                variant_id=variant_id,
-                rotate=rotate_deg,
-                max_side=int(max_side),
-                cache_root=film_export_cache,
-                cache_key_extra=cache_tag,
-                optical=optical,
-                adjustments=adjustments,
-                intensity=float(intensity),
-                raw_half_size=raw_half_size,
-                jpeg_quality=int(export_opts["export_film_jpeg_quality"]),
-                jpeg_subsampling=int(export_opts["export_film_jpeg_subsampling"]),
-            )
-            if dest_dir is not None:
-                shutil.copy2(cached, dest_dir / dest_basename)
-        except Exception as e:
-            return str(e)
-        return None
-
-    session_intensity = 1.0
-    if session_vibe and session_vibe_is_matched(session_vibe):
-        try:
-            session_intensity = float(session_vibe.get("intensity") or 1.0)
-        except (TypeError, ValueError):
-            session_intensity = 1.0
-    session_variant = (
-        str(session_vibe.get("film_variant") or "").strip()
-        if session_vibe and session_vibe_is_matched(session_vibe)
-        else ""
-    )
-
-    success_jpeg = 0
-    success_raw = 0
-    success_graded_from_raw = 0
-    errors = []
-    export_feedback_items: list[dict[str, object]] = []
-    export_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="gallery-export")
-    for completed_index, spec in enumerate(specs, start=1):
-        image_name = spec.file
-        dest_jpeg_name = Path(PathResolver._strip_resource_fork_name(image_name)).name
-        try:
-            jpeg_done = False
-            raw_done = False
-            graded_done = False
-            is_automated = (spec.film_variant or "").strip() == AUTOMATED_VARIANT_ID
-            spec_adjustments: EditAdjustments | None = (
-                EditAdjustments(**{k: float(v) for k, v in (spec.automated_adjust or {}).items()
-                                   if k in EditAdjustments().as_dict()})
-                if is_automated
-                else None
-            )
-            spec_optical = (
-                parse_optical_console(json.dumps(spec.optical))
-                if spec.optical
-                else None
-            )
-            if is_automated:
-                variant_user = AUTOMATED_VARIANT_ID
-            else:
-                variant_user = effective_film_variant_for_export(
-                    spec_film_variant=spec.film_variant,
-                    session_vibe=session_vibe,
-                    use_session_vibe=req.use_session_vibe,
-                )
-                if spec.film_variant and not variant_user and spec.film_variant not in (
-                    FILM_VARIANT_IDS,
-                    "session_vibe",
-                ):
-                    errors.append(f"{image_name}: 未知胶片型号 {spec.film_variant}")
-                    variant_user = None
-            variant_preview = variant_user or _DEFAULT_EXPORT_JPEG_FILM
-            variant_graded = variant_user or _DEFAULT_EXPORT_JPEG_FILM
-
-            pq = (spec.film_source_path_quoted or "").strip()
-            explicit_src = resolve_gallery_image_path(pq) if pq else None
-            catalog = resolve_film_catalog_paths(
-                resolver, image_name, explicit_source=explicit_src
-            )
-
-            attempts: list[tuple[Path, str, str]] = []
-            if variant_user and explicit_src and explicit_src.is_file() and not is_raw_path(explicit_src):
-                attempts.append((explicit_src, variant_user, "film_source"))
-            if (spec.alternate_jpeg_path_quoted or "").strip():
-                altp = resolve_gallery_image_path(spec.alternate_jpeg_path_quoted.strip())
-                if altp and altp.is_file() and not is_raw_path(altp):
-                    attempts.append((altp, _DEFAULT_EXPORT_JPEG_FILM, "alternate"))
-            for src_p, tag in resolve_film_sources_for_export(
-                resolver, image_name, explicit_source=explicit_src
-            ):
-                vid = variant_user if tag == "film_source" and variant_user else variant_preview
-                attempts.append((src_p, vid, tag))
-
-            def _render_preview_track() -> tuple[bool, list[str]]:
-                track_errors: list[str] = []
-                seen: set[str] = set()
-                for src_p, vid, tag in attempts:
-                    key = str(src_p.resolve())
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    grade_i = (
-                        session_intensity
-                        if session_variant and vid == session_variant
-                        else 1.0
-                    )
-                    err = _render_film_to_jpeg(
-                        src_p,
-                        dest_jpeg_name,
-                        vid,
-                        spec.rotate,
-                        dest_dir=jpeg_dir,
-                        max_side=int(export_opts["export_film_jpeg_max_side"]),
-                        cache_tag=_EXPORT_FILM_CACHE_TAG,
-                        adjustments=spec_adjustments if vid == AUTOMATED_VARIANT_ID else None,
-                        optical=spec_optical,
-                        intensity=grade_i,
-                    )
-                    if err is None:
-                        return True, track_errors
-                    track_errors.append(f"{image_name} [{tag}]: {err}")
-
-                if not attempts:
-                    track_errors.append(f"{image_name}: 无可用于胶片导出的源图（无预览 / 无有效路径）")
-                elif (
-                    spec.film_variant
-                    and spec.film_variant not in FILM_VARIANT_IDS
-                    and spec.film_variant != "session_vibe"
-                ):
-                    track_errors.append(
-                        f"{image_name}: 未知胶片型号 {spec.film_variant}，且所有候选源均未成功导出"
-                    )
-                else:
-                    track_errors.append(f"{image_name}: 胶片导出失败（已尝试全部候选源）")
-                return False, track_errors
-
-            def _render_raw_track() -> tuple[bool, list[str]]:
-                raw_film_src = catalog.get("raw")
-                if not raw_film_src or not raw_film_src.is_file():
-                    stem = Path(PathResolver._strip_resource_fork_name(image_name)).stem
-                    hint = f"raw_dir={raw_hint}" if raw_hint else "无 raw_dir 提示"
-                    return False, [
-                        f"{image_name}: graded_from_raw 跳过（RAW 未找到 session={session_dir} {hint} stem={stem}）"
-                    ]
-                grade_i = (
-                    session_intensity
-                    if session_variant and variant_graded == session_variant
-                    else 1.0
-                )
-                err_g = _render_film_to_jpeg(
-                    raw_film_src,
-                    dest_jpeg_name,
-                    variant_graded,
-                    spec.rotate,
-                    dest_dir=graded_dir,
-                    max_side=int(export_opts["export_film_raw_max_side"]),
-                    cache_tag=_EXPORT_RAW_CACHE_TAG,
-                    adjustments=spec_adjustments if variant_graded == AUTOMATED_VARIANT_ID else None,
-                    optical=spec_optical,
-                    intensity=grade_i,
-                    raw_half_size=bool(export_opts["export_film_raw_half_size"]),
-                )
-                return (
-                    (True, [])
-                    if err_g is None
-                    else (False, [f"{image_name} [graded_from_raw]: {err_g}"])
-                )
-
-            preview_future = export_pool.submit(_render_preview_track)
-            raw_future = (
-                export_pool.submit(_render_raw_track)
-                if export_opts["export_film_from_raw"]
-                else None
-            )
-            jpeg_done, preview_errors = preview_future.result()
-            errors.extend(preview_errors)
-            if jpeg_done:
-                success_jpeg += 1
-            if raw_future is not None:
-                graded_done, raw_errors = raw_future.result()
-                errors.extend(raw_errors)
-                if graded_done:
-                    success_graded_from_raw += 1
-
-            raw_src = catalog.get("raw")
-            if raw_src and raw_src.is_file():
-                if not prewarm_only and raw_out is not None:
-                    _copy_raw_with_apfs_clone(raw_src, raw_out / raw_src.name)
-                    success_raw += 1
-                    raw_done = True
-            else:
-                stem = Path(PathResolver._strip_resource_fork_name(image_name)).stem
-                hint = f"raw_dir={raw_hint}" if raw_hint else "无 raw_dir 提示"
-                errors.append(
-                    f"{image_name}: RAW 未找到（session={session_dir} {hint} stem={stem}）"
-                )
-
-            if jpeg_done or raw_done or graded_done:
-                eff = variant_user
-                if not eff and req.use_session_vibe and session_vibe and session_vibe_is_matched(session_vibe):
-                    eff = str(session_vibe.get("film_variant") or "").strip() or None
-                row: dict[str, object] = {
-                    "file": image_name,
-                    "rotate": int(spec.rotate or 0),
-                    "jpeg_exported": jpeg_done,
-                    "raw_copied": raw_done,
-                    "graded_from_raw": graded_done,
-                }
-                if spec.film_variant:
-                    row["film_variant"] = str(spec.film_variant).strip()
-                if eff:
-                    row["film_variant_effective"] = eff
-                if spec.film_source_path_quoted:
-                    row["film_source_path_quoted"] = str(spec.film_source_path_quoted).strip()
-                if spec.alternate_jpeg_path_quoted:
-                    row["alternate_jpeg_path_quoted"] = str(
-                        spec.alternate_jpeg_path_quoted
-                    ).strip()
-                if is_automated and spec_adjustments is not None:
-                    row["automated_adjust"] = spec_adjustments.as_dict()
-                if spec.optical:
-                    row["optical"] = dict(spec.optical)
-                export_feedback_items.append(row)
-        except Exception as e:
-            errors.append(f"{image_name}: {e}")
-        if progress_callback is not None:
-            try:
-                progress_callback(
-                    completed_index,
-                    len(specs),
-                    image_name,
-                )
-            except Exception:
-                pass
-    export_pool.shutdown(wait=True)
-    ok = success_jpeg > 0 or success_raw > 0 or success_graded_from_raw > 0
-    if ok and export_feedback_items and not prewarm_only and export_root is not None:
-        from utils.export_feedback import append_export_feedback_event
-
-        sv_film: str | None = None
-        if req.use_session_vibe and session_vibe and session_vibe_is_matched(session_vibe):
-            sv_film = str(session_vibe.get("film_variant") or "").strip() or None
-        try:
-            append_export_feedback_event(
-                base_dir,
-                category=str(req.category or "unknown"),
-                use_session_vibe=bool(req.use_session_vibe),
-                session_vibe_film_variant=sv_film,
-                export_path=str(export_root),
-                items=export_feedback_items,
-            )
-        except Exception:
-            import logging
-
-            logging.getLogger(__name__).exception(
-                "append_export_feedback_event failed base_dir=%s", base_dir
-            )
-    resp: dict[str, object] = {
-        "success": ok,
-        "count": success_jpeg,
-        "count_jpeg": success_jpeg,
-        "count_raw": success_raw,
-        "count_graded_from_raw": success_graded_from_raw,
-        "export_film_from_raw": bool(export_opts["export_film_from_raw"]),
-        "use_session_vibe": bool(req.use_session_vibe),
-        "session_vibe": session_vibe if req.use_session_vibe else None,
-        "prewarm_only": prewarm_only,
-        "errors": errors or None,
-    }
-    if export_root is not None and jpeg_dir is not None and raw_out is not None:
-        resp["export_path"] = str(export_root)
-        resp["jpeg_folder"] = str(jpeg_dir)
-        resp["raw_folder"] = str(raw_out)
-    if export_opts["export_film_from_raw"] and graded_dir is not None:
-        resp["graded_from_raw_folder"] = str(graded_dir)
-    from utils.json_safe import json_safe
-
-    return json_safe(resp)
-
+    batch = _BatchExport(req, base_dir or runtime_base_dir(), prewarm_only=prewarm_only)
+    return json_safe(batch.run(specs, progress_callback))

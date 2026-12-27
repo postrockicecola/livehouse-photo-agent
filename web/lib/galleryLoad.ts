@@ -30,6 +30,21 @@ export type GalleryBootstrap = {
   effectiveSort: GallerySort | "default";
 };
 
+export const EMPTY_GALLERY: GalleryBootstrap = {
+  items: [],
+  count: 0,
+  totalRaw: 0,
+  dedupeHidden: 0,
+  nextOffset: null,
+  hasMore: false,
+  activeBaseDir: null,
+  error: null,
+  loadSource: "none",
+  analysisRunning: false,
+  resultsRevision: 0,
+  effectiveSort: "overall",
+};
+
 function num(v: unknown, d = 0): number {
   if (typeof v === "number" && Number.isFinite(v)) return v;
   if (typeof v === "string") {
@@ -227,29 +242,13 @@ export async function bootstrapGallery(
   if (jsonBoot) return jsonBoot;
 
   return {
-    items: [],
-    count: 0,
-    totalRaw: 0,
-    dedupeHidden: 0,
-    nextOffset: null,
-    hasMore: false,
+    ...EMPTY_GALLERY,
     activeBaseDir,
     error: apiError ?? (aborted ? "请求已取消或超时" : null),
-    loadSource: "none",
-    analysisRunning: false,
-    resultsRevision: 0,
-    effectiveSort: "overall",
   };
 }
 
-export async function fetchGalleryResultsPage(
-  apiBase: string,
-  offset: number,
-  limit: number,
-  signal?: AbortSignal,
-  dedupe = true,
-  sort: GallerySort = "overall",
-): Promise<{
+export type GalleryResultsPage = {
   items: GalleryItem[];
   next_offset: number | null;
   has_more: boolean;
@@ -258,6 +257,15 @@ export async function fetchGalleryResultsPage(
   analysis_running?: boolean;
   results_revision?: number;
   effective_sort?: GallerySort | "default";
-}> {
+};
+
+export async function fetchGalleryResultsPage(
+  apiBase: string,
+  offset: number,
+  limit: number,
+  signal?: AbortSignal,
+  dedupe = true,
+  sort: GallerySort = "overall",
+): Promise<GalleryResultsPage> {
   return fetchJson(galleryResultsUrl(apiBase, offset, limit, true, dedupe, sort), signal);
 }

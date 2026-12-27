@@ -27,6 +27,15 @@ export function postExportImages(body: string): Promise<Response> {
   });
 }
 
+/** POST `/api/export-images/prewarm`: render exports into the server cache ahead of time (same body as export). */
+export function prewarmExportImages(body: string): Promise<Response> {
+  return fetch(`${API_BASE}/api/export-images/prewarm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+}
+
 /** GET `/api/tasks/{taskId}` (Celery / background task status), uncached. */
 export function fetchTaskStatus(taskId: string): Promise<Response> {
   return fetch(`${API_BASE}/api/tasks/${encodeURIComponent(taskId)}`, {
