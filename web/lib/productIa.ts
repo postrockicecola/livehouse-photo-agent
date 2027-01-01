@@ -48,7 +48,7 @@ export const GALLERY_SEMANTIC_SUGGESTIONS = [
 export const LANDING_HERO = {
   /** One entry per line, so a word is never split. */
   titleLines: ["一场演出上千张照片，", "让系统先挑一遍。"],
-  subtitle: "先用规则和我以前的交付记录筛一遍，再把其中一部分交给视觉大模型打分。",
+  subtitle: "参考以往交付的照片做初选，最后用哪些由摄影师决定。",
   /** Bundled EXIF-stripped copy so the Vercel showcase stays stable. */
   backgroundSrc: "/showcase/landing-hero.jpg",
   cta: { label: "看测试结果", href: "#budget" },

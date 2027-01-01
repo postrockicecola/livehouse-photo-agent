@@ -18,7 +18,7 @@ export function LandingPage() {
         <LandingSection
           id="budget"
           title="先挑哪些给大模型看"
-          lead="一场演出最后交付的照片大约占 3.5%。每张都让大模型看太慢，所以先筛一遍。我用自己以前交付过的照片训练了一个小模型来做这件事，下面是它和原来按规则筛选的对比。"
+          lead="一场演出最后交付的照片大约占 3.5%。每张都让大模型看太慢，所以先筛一遍。筛选用的是一个小模型，用以往交付的照片训练。下面是它和原来按规则筛选的对比。"
         >
           <LandingBudgetChart />
         </LandingSection>
