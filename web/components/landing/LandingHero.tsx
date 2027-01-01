@@ -1,24 +1,10 @@
-"use client";
-
-import { LANDING_AI_LAYER, LANDING_HERO } from "@/lib/productIa";
-import { LandingHeroPrompt } from "./LandingHeroPrompt";
+import { LANDING_FACTS, LANDING_HERO } from "@/lib/productIa";
 
 export function LandingHero() {
-  const { title, subtitle, backgroundSrc } = LANDING_HERO;
-  const { preview } = LANDING_AI_LAYER;
+  const { title, subtitle, backgroundSrc, cta } = LANDING_HERO;
 
   return (
-    <section
-      id="features"
-      className="landing-hero scroll-mt-24"
-      aria-label="首页首屏"
-      style={{
-        backgroundImage: `url(${backgroundSrc})`,
-        backgroundSize: "cover",
-        backgroundPosition: "center",
-        backgroundColor: "#0a0a0a",
-      }}
-    >
+    <section className="relative flex min-h-[100svh] flex-col justify-end overflow-hidden" aria-label="首页首屏">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={backgroundSrc}
@@ -27,21 +13,28 @@ export function LandingHero() {
         decoding="async"
         className="pointer-events-none absolute inset-0 h-full w-full object-cover"
       />
-      <div className="pointer-events-none absolute inset-0 bg-[#0a0a0a]/68" />
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0a0a0a]/85 via-[#0a0a0a]/50 to-[#0a0a0a]" />
 
-      <div className="landing-hero-stage">
-        <h1 className="landing-hero-slogan">{title}</h1>
-        <p className="mx-auto mt-3 max-w-2xl text-center text-sm leading-relaxed text-white/45 sm:mt-4 sm:text-base">
-          {subtitle}
-        </p>
-        <LandingHeroPrompt />
-      </div>
+      <div className="relative mx-auto w-full max-w-[80rem] px-5 pb-14 pt-28 sm:px-8 sm:pb-20">
+        <h1 className="max-w-[13em] text-balance text-[clamp(2.25rem,5.4vw,4.5rem)] font-light leading-[1.15] tracking-[-0.02em] text-white/95">
+          {title}
+        </h1>
+        <p className="mt-5 max-w-xl text-base leading-relaxed text-white/70 sm:text-lg">{subtitle}</p>
+        <a
+          href={cta.href}
+          className="mt-8 inline-flex rounded-[2px] bg-[rgba(247,244,240,0.94)] px-7 py-3 text-sm text-[#0a0908] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+        >
+          {cta.label}
+        </a>
 
-      <div className="landing-hero-meta">
-        <span className="text-base font-semibold tabular-nums text-white/80">{preview.score}</span>
-        <span className="tabular-nums text-white/40">{preview.dimensions}</span>
-        <span className="hidden text-white/45 sm:inline">{preview.caption}</span>
+        <dl className="mt-14 flex flex-wrap gap-x-12 gap-y-5 border-t border-white/15 pt-6">
+          {LANDING_FACTS.map((fact) => (
+            <div key={fact.label} className="flex flex-row-reverse items-baseline gap-2">
+              <dt className="text-sm text-white/60">{fact.label}</dt>
+              <dd className="text-2xl font-light tabular-nums text-white/90">{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
     </section>
   );

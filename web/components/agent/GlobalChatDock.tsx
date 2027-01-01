@@ -14,6 +14,9 @@ import { isShowcaseClient } from "@/lib/showcase";
 
 const API_BASE = getApiBase();
 
+/** Off by default; set NEXT_PUBLIC_CHAT_DOCK=1 to bring the assistant back. */
+const CHAT_ENABLED = process.env.NEXT_PUBLIC_CHAT_DOCK === "1";
+
 const SHOWCASE_PROMPT_STAGES = {
   select: STUDIO_SELECT_PROMPTS,
   style: STUDIO_STYLE_PROMPTS,
@@ -78,7 +81,7 @@ export function GlobalChatDock() {
     [onGallery, router],
   );
 
-  if (!showChatOnPath(pathname)) return null;
+  if (!CHAT_ENABLED || !showChatOnPath(pathname)) return null;
 
   return (
     <ChatDock

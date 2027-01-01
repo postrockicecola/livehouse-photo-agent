@@ -8,13 +8,12 @@ type GalleryImage = {
 
 type Props = {
   images: GalleryImage[];
-  buildImageUrl: (path: string) => string;
 };
 
 const AUTO_SCROLL_PX_PER_FRAME = 0.3;
 const RESUME_AUTO_MS = 2800;
 
-export function LandingGalleryMarquee({ images, buildImageUrl }: Props) {
+export function LandingGalleryMarquee({ images }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const loopWidthRef = useRef(0);
@@ -163,14 +162,14 @@ export function LandingGalleryMarquee({ images, buildImageUrl }: Props) {
       onTouchEnd={onTouchEnd}
       onTouchCancel={onTouchEnd}
       role="region"
-      aria-label="Gallery preview strip, drag or swipe to browse"
+      aria-label="现场照片，可左右拖动"
     >
       <div ref={trackRef} className="landing-gallery-marquee-track landing-gallery-marquee-track--scroll">
         {duplicated.map((img, i) => (
           <figure key={`${img.path}-${i}`} className="landing-gallery-slide">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={buildImageUrl(img.path)}
+              src={img.path}
               alt=""
               loading={i < images.length ? "eager" : "lazy"}
               decoding="async"

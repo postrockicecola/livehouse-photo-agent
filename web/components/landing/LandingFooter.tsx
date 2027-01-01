@@ -1,58 +1,18 @@
 import Link from "next/link";
-import { LANDING_FOOTER_COLUMNS } from "@/lib/productIa";
+import { LANDING_FOOTER_LINKS } from "@/lib/productIa";
 
 export function LandingFooter() {
   return (
-    <footer className="border-t border-white/[0.06] py-16 sm:py-20">
-      <div className="mx-auto w-full max-w-[104rem] px-5 sm:px-8 lg:px-12">
-        <div className="grid gap-12 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="lg:col-span-1">
-            <p className="font-mono text-[11px] uppercase tracking-[0.32em] text-white/75">Luma Studio</p>
-            <p className="mt-4 max-w-xs text-sm leading-relaxed text-white/32">
-              以现场摄影为真实负载的视觉作业系统：可恢复的推理任务、有界模型调用、可回看账本，以及 Gallery 对话选片。
-            </p>
-          </div>
-
-          {LANDING_FOOTER_COLUMNS.map((col) => (
-            <div key={col.title}>
-              <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-white/38">{col.title}</p>
-              <ul className="mt-4 space-y-2.5">
-                {col.links.map((link) => (
-                  <li key={link.label}>
-                    {link.href.startsWith("http://") || link.href.startsWith("https://") ? (
-                      <a
-                        href={link.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm text-white/42 transition-colors hover:text-white/72"
-                      >
-                        {link.label}
-                      </a>
-                    ) : link.href.startsWith("#") || link.href.startsWith("/") ? (
-                      <Link
-                        href={link.href}
-                        className="text-sm text-white/42 transition-colors hover:text-white/72"
-                      >
-                        {link.label}
-                      </Link>
-                    ) : (
-                      <span className="text-sm text-white/42">{link.label}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
+    <footer className="border-t border-white/[0.08] py-10">
+      <div className="mx-auto flex w-full max-w-[80rem] flex-wrap items-center justify-between gap-x-10 gap-y-5 px-5 sm:px-8">
+        <p className="text-sm text-white/50">Luma，单机运行的个人项目。</p>
+        <nav className="flex flex-wrap gap-x-7 gap-y-3" aria-label="页脚">
+          {LANDING_FOOTER_LINKS.map((link) => (
+            <Link key={link.href} href={link.href} className="text-sm text-white/60 transition-colors hover:text-white">
+              {link.label}
+            </Link>
           ))}
-        </div>
-
-        <div className="mt-16 flex flex-col gap-3 border-t border-white/[0.06] pt-8 sm:flex-row sm:items-center sm:justify-between">
-          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/24">
-            © {new Date().getFullYear()} Luma Studio
-          </p>
-          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/24">
-            Job-centric AI Runtime
-          </p>
-        </div>
+        </nav>
       </div>
     </footer>
   );

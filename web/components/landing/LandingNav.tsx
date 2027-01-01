@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
-import { LANDING_AGENT_HOME, LANDING_NAV, LANDING_STUDIO_CTA } from "@/lib/productIa";
+import { LANDING_NAV } from "@/lib/productIa";
 
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/35 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0a0a0a]";
@@ -48,7 +48,7 @@ export function LandingNav() {
             <a
               key={item.href}
               href={item.href}
-              className={`font-mono text-[10px] uppercase tracking-[0.18em] text-white/42 transition-colors hover:text-white/78 ${focusRing}`}
+              className={`font-mono text-[10px] uppercase tracking-[0.18em] text-white/60 transition-colors hover:text-white/90 ${focusRing}`}
             >
               {item.label}
             </a>
@@ -57,10 +57,10 @@ export function LandingNav() {
 
         <div className="flex items-center gap-2.5 sm:gap-3">
           <Link
-            href={LANDING_AGENT_HOME}
+            href="/infra"
             className={`rounded-[2px] bg-[rgba(247,244,240,0.94)] px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-[#0a0908] transition-opacity hover:opacity-90 sm:px-5 ${focusRing}`}
           >
-            {LANDING_STUDIO_CTA}
+            打开控制台
           </Link>
           <button
             type="button"

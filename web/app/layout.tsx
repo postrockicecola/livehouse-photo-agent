@@ -18,9 +18,9 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Luma — AI 全栈 / Infra / Agent 项目",
+  title: "Luma — 视觉推理平台",
   description:
-    "Go 入库 + Python 多阶段推理 + Next.js 工作台。含作业队列、Worker 恢复，以及 ReAct 选片 Agent。",
+    "跑在真实演出摄影上的视觉推理平台：把有限的模型预算花在对的照片上，任务可恢复、调用可追踪、效果可评估。",
   icons: {
     icon: [{ url: "/brand/luma-icon.png", type: "image/png", sizes: "any" }],
     apple: [{ url: "/brand/luma-icon.png", type: "image/png" }],
