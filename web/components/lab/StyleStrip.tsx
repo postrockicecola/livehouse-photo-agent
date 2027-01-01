@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { GalleryExportItem } from "@/components/types";
 import {
   entryMatchesExport,
@@ -40,8 +40,6 @@ type StyleStripProps = {
   onSelect: (id: string) => void;
   onWarmFilmPreview: (entry: StyleEntry) => void;
   chosenExport?: GalleryExportItem | null;
-  /** Skip scroll→selection sync while programmatic scroll (click / keyboard) runs. */
-  suppressScrollSyncUntil: MutableRefObject<number>;
 };
 
 type LutStripThumbProps = {
@@ -105,11 +103,6 @@ function LutStripThumb({
     if (plainUrl && src !== plainUrl) setSrc(plainUrl);
   }, [plainUrl, src]);
 
-  useEffect(() => {
-    if (!selected || !rootRef.current) return;
-    rootRef.current.scrollIntoView({ behavior: "auto", inline: "center", block: "nearest" });
-  }, [selected, entry.id]);
-
   const edgeLabel = entry.label.replace(/^Film\s*·\s*/i, "").trim() || entry.label;
 
   return (
@@ -124,7 +117,7 @@ function LutStripThumb({
         onMouseEnter={() => onWarmFilmPreview()}
         onFocus={() => onWarmFilmPreview()}
         className={[
-          "group/lut relative h-[4.5rem] w-full overflow-hidden rounded-[1px] outline-none transition-[box-shadow,filter] duration-200 sm:h-20",
+          "group/lut relative h-[4.5rem] short:!h-11 w-full overflow-hidden rounded-[1px] outline-none transition-[box-shadow,filter] duration-200 sm:h-20",
           disabled ? "cursor-not-allowed" : "",
           selected
             ? "shadow-[inset_0_0_0_1.5px_rgba(255,244,230,0.42)]"
@@ -173,37 +166,62 @@ export function StyleStrip({
   onSelect,
   onWarmFilmPreview,
   chosenExport,
-  suppressScrollSyncUntil,
 }: StyleStripProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const syncSelectionToScroll = useCallback(() => {
-    if (Date.now() < suppressScrollSyncUntil.current) return;
-    const el = scrollRef.current;
-    if (!el) return;
-    const id = pickCenteredLutId(el);
-    if (id && id !== selectedId) onSelect(id);
-  }, [onSelect, selectedId, suppressScrollSyncUntil]);
+  /** The strip is being scrolled by hand, so the centered look becomes the selection. */
+  const userScrollingRef = useRef(false);
+  /** Selection that came from scrolling; the strip is already there and must not be moved again. */
+  const scrolledToRef = useRef("");
+
+  // Click, keyboard or default selection: bring it to the center. The strip animates past other
+  // looks on the way, so this scroll must not select anything.
+  useEffect(() => {
+    if (scrolledToRef.current === selectedId) return;
+    scrolledToRef.current = "";
+    userScrollingRef.current = false;
+    scrollRef.current
+      ?.querySelector(`[data-lut-id="${CSS.escape(selectedId)}"]`)
+      ?.scrollIntoView({ behavior: "auto", inline: "center", block: "nearest" });
+  }, [selectedId, entries]);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     let raf = 0;
-    const onScroll = () => {
-      if (raf) return;
-      raf = window.requestAnimationFrame(() => {
-        raf = 0;
-        syncSelectionToScroll();
-      });
+    const markUser = () => {
+      userScrollingRef.current = true;
     };
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaX !== 0 || e.shiftKey) markUser();
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      // The container itself is only hit on its scrollbar.
+      if (e.target === el) markUser();
+    };
+    const syncSelection = () => {
+      raf = 0;
+      if (!userScrollingRef.current) return;
+      const id = pickCenteredLutId(el);
+      if (!id || id === selectedId) return;
+      scrolledToRef.current = id;
+      onSelect(id);
+    };
+    const onScroll = () => {
+      if (!raf) raf = window.requestAnimationFrame(syncSelection);
+    };
+    el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("touchmove", markUser, { passive: true });
+    el.addEventListener("pointerdown", onPointerDown);
     el.addEventListener("scroll", onScroll, { passive: true });
-    el.addEventListener("scrollend", syncSelectionToScroll);
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchmove", markUser);
+      el.removeEventListener("pointerdown", onPointerDown);
       el.removeEventListener("scroll", onScroll);
-      el.removeEventListener("scrollend", syncSelectionToScroll);
     };
-  }, [syncSelectionToScroll]);
+  }, [onSelect, selectedId]);
 
   return (
     <div

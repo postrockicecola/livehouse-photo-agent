@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isFilmPreviewWarmed, preloadFilmPreviewUrl } from "@/lib/filmPreviewPreload";
 
-const STAGE_IMAGE_MAX_H = "min(82dvh, calc(100dvh - 11rem))";
-
 type MainPreviewProps = {
   /** Look + rotation; when only the optical sliders move it stays the same and the old render is held. */
   variantKey: string;
@@ -83,9 +81,9 @@ export function MainPreview({ variantKey, plainUrl, filmUrl }: MainPreviewProps)
 
   return (
     <section className="relative flex min-h-0 flex-1 flex-col bg-black" aria-label="主图预览">
-      <div className="flex min-h-0 flex-1 items-center justify-center px-3 py-2 sm:px-4">
+      <div className="mx-3 my-2 flex min-h-0 flex-1 items-center justify-center [container-type:size] sm:mx-4">
         {displaySrc ? (
-          <div className="relative flex max-h-full max-w-full items-center justify-center">
+          <div className="relative flex items-center justify-center">
             <div
               className="pointer-events-none absolute inset-[-12%] rounded-lg opacity-40 blur-3xl"
               style={{
@@ -98,11 +96,12 @@ export function MainPreview({ variantKey, plainUrl, filmUrl }: MainPreviewProps)
               src={displaySrc}
               alt=""
               className={[
-                "relative max-w-full object-contain transition-[opacity,filter] duration-75 ease-out",
+                "relative object-contain transition-[opacity,filter] duration-75 ease-out",
                 pendingGrade ? "opacity-[0.92] saturate-[0.97]" : "opacity-100 saturate-100",
               ].join(" ")}
               style={{
-                maxHeight: STAGE_IMAGE_MAX_H,
+                maxWidth: "100cqw",
+                maxHeight: "100cqh",
                 width: "auto",
                 height: "auto",
                 filter:

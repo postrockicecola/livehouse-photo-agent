@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
+import { useCallback, useState, type SyntheticEvent } from "react";
+import { JustifiedRows } from "@/components/JustifiedRows";
 import type { GalleryItem } from "@/components/types";
 import { previewLayoutOrient } from "@/lib/previewMosaicLayout";
 
@@ -32,58 +33,16 @@ function layoutSizeHint(item: GalleryItem): IntrinsicSize | null {
   return null;
 }
 
-function masonryWeight(item: GalleryItem, measured: IntrinsicSize | null): number {
+function aspectRatio(item: GalleryItem, measured: IntrinsicSize | undefined): number {
   const m = measured ?? layoutSizeHint(item);
-  if (m && m.w > 0 && m.h > 0) return m.h / m.w;
+  if (m) return m.w / m.h;
   const o = previewLayoutOrient(item);
-  if (o === "portrait") return 1.35;
-  if (o === "landscape") return 0.65;
+  if (o === "portrait") return 2 / 3;
+  if (o === "landscape") return 3 / 2;
   return 1;
 }
 
-function splitIntoMasonryColumns(
-  rows: MosaicRow[],
-  columnCount: number,
-  measuredByKey: ReadonlyMap<string, IntrinsicSize>,
-): MosaicRow[][] {
-  const n = Math.max(1, columnCount);
-  const cols: MosaicRow[][] = Array.from({ length: n }, () => []);
-  const heights = new Float64Array(n);
-
-  for (const row of rows) {
-    const measured = measuredByKey.get(row.key) ?? null;
-    const weight = masonryWeight(row.item, measured);
-    let best = 0;
-    let minH = heights[0];
-    for (let i = 1; i < n; i++) {
-      if (heights[i] < minH - 1e-6) {
-        minH = heights[i];
-        best = i;
-      }
-    }
-    cols[best].push(row);
-    heights[best] += weight;
-  }
-
-  return cols;
-}
-
-function usePreviewColumnCount(): number {
-  const [n, setN] = useState(2);
-
-  useEffect(() => {
-    const q2 = window.matchMedia("(min-width: 520px)");
-    const sync = () => setN(q2.matches ? 2 : 1);
-    sync();
-    q2.addEventListener("change", sync);
-    return () => q2.removeEventListener("change", sync);
-  }, []);
-
-  return n;
-}
-
 export function PreviewMosaicGrid({ rows, indexPad }: Props) {
-  const columnCount = usePreviewColumnCount();
   const [measuredByKey, setMeasuredByKey] = useState<Map<string, IntrinsicSize>>(() => new Map());
 
   const onTileMeasure = useCallback((key: string, size: IntrinsicSize) => {
@@ -96,39 +55,35 @@ export function PreviewMosaicGrid({ rows, indexPad }: Props) {
     });
   }, []);
 
-  const columns = useMemo(
-    () => splitIntoMasonryColumns(rows, columnCount, measuredByKey),
-    [rows, columnCount, measuredByKey],
-  );
-
   return (
-    <div
-      className="flex items-start gap-[6px] sm:gap-2"
-      role="list"
-      aria-label="选中预览瀑布流"
-    >
-      {columns.map((col, ci) => (
-        <div key={`col-${ci}`} className="flex min-w-0 flex-1 flex-col gap-[6px] sm:gap-2">
-          {col.map((row) => (
-            <MosaicTile
-              key={row.key}
-              row={row}
-              indexPad={indexPad}
-              onMeasure={onTileMeasure}
-            />
-          ))}
-        </div>
-      ))}
+    <div role="list" aria-label="选中预览">
+      <JustifiedRows
+        items={rows}
+        keyOf={(row) => row.key}
+        aspectOf={(row) => aspectRatio(row.item, measuredByKey.get(row.key))}
+        renderItem={(row) => (
+          <MosaicTile
+            key={row.key}
+            row={row}
+            aspect={aspectRatio(row.item, measuredByKey.get(row.key))}
+            indexPad={indexPad}
+            onMeasure={onTileMeasure}
+          />
+        )}
+      />
     </div>
   );
 }
 
 function MosaicTile({
   row,
+  aspect,
   indexPad,
   onMeasure,
 }: {
   row: MosaicRow;
+  /** Reserves the place while the film render is loading. */
+  aspect: number;
   indexPad: number;
   onMeasure: (key: string, size: IntrinsicSize) => void;
 }) {
@@ -157,6 +112,7 @@ function MosaicTile({
           src={row.url}
           alt={row.label}
           onLoad={onImgLoad}
+          style={{ aspectRatio: aspect }}
           className="block h-auto w-full align-bottom transition-[filter,transform] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-safe:group-hover/tile:brightness-[1.03] motion-safe:group-hover/tile:scale-[1.008]"
           loading="lazy"
           decoding="async"

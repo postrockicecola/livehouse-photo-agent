@@ -35,9 +35,9 @@ export function SelectionBar({
 }) {
   const locked = busy !== null || SHOWCASE;
   return (
-    <div className="fixed bottom-3 left-1/2 z-40 w-[min(920px,calc(100vw-48px))] -translate-x-1/2 rounded-[2px] border border-white/[0.04] bg-black/40 px-2.5 py-2 backdrop-blur-[4px]">
+    <div className="fixed bottom-3 left-1/2 z-40 w-max max-w-[calc(100vw-48px)] -translate-x-1/2 rounded-[2px] border border-white/[0.04] bg-black/40 px-2.5 py-2 backdrop-blur-[4px]">
       <div className="flex flex-wrap items-center gap-1.5">
-        <div className="mr-0.5 text-[11px] text-white/40">
+        <div role="status" className="mr-0.5 text-[11px] text-white/40">
           已选中 <span className="tabular-nums text-white/65">{count}</span> 张
           {saveState === "saved" ? (
             <span className="ml-1.5 text-white/22">· 已自动保存</span>

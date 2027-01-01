@@ -6,15 +6,12 @@ import {
   useEffect,
   useMemo,
   useState,
-  type CSSProperties,
   type SyntheticEvent,
 } from "react";
+import { JustifiedRows } from "@/components/JustifiedRows";
 import { gallerySelectionKey } from "@/lib/defaultFilmExport";
 import { buildGalleryPlainImageUrl } from "@/lib/galleryDisplayUrl";
 import { galleryScoreLabel } from "@/lib/galleryScoreLabel";
-import {
-  GALLERY_MASONRY_MAX_CLASS,
-} from "@/lib/galleryLayout";
 import type { GalleryItem } from "./types";
 
 type Props = {
@@ -266,27 +263,14 @@ export function GalleryMasonry({
   return (
     <section
       aria-label="作品列表"
-      className={`gallery-shell mx-auto flex w-full min-w-0 ${GALLERY_MASONRY_MAX_CLASS} flex-col gap-[6px] px-[clamp(14px,3.5vw,44px)] sm:gap-2`}
+      className="gallery-shell w-full min-w-0 px-[clamp(14px,3.5vw,44px)]"
     >
-      {Array.from({ length: Math.ceil(sortedItems.length / 2) }, (_, rowIndex) => {
-        const start = rowIndex * 2;
-        const row = sortedItems.slice(start, start + 2);
-        const columns = row.length === 2
-          ? row.map((item, offset) => {
-              const measured = measuredByKey.get(stableItemKey(item, start + offset)) ?? null;
-              return `${tileAspectRatio(item, measured)}fr`;
-            }).join(" ")
-          : "1fr 1fr";
-        return (
-          <div
-            key={stableItemKey(row[0], start)}
-            className="grid min-w-0 grid-cols-1 items-start gap-[6px] min-[520px]:[grid-template-columns:var(--gallery-row-columns)] sm:gap-2"
-            style={{ "--gallery-row-columns": columns } as CSSProperties}
-          >
-            {row.map((item, offset) => renderTile({ item, index: start + offset }))}
-          </div>
-        );
-      })}
+      <JustifiedRows
+        items={sortedItems}
+        keyOf={stableItemKey}
+        aspectOf={(item, index) => tileAspectRatio(item, measuredByKey.get(stableItemKey(item, index)) ?? null)}
+        renderItem={(item, index) => renderTile({ item, index })}
+      />
     </section>
   );
 }

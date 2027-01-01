@@ -39,7 +39,7 @@ type Props = {
 
 /** 左栏 + 主图 + 右侧光学控制台 */
 const LAB_BODY_GRID =
-  "grid min-h-0 flex-1 grid-cols-[minmax(0,18%)_minmax(0,1fr)] lg:grid-cols-[minmax(0,18%)_minmax(0,1fr)_260px]";
+  "grid min-h-0 flex-1 grid-cols-[min(18%,300px)_minmax(0,1fr)] lg:grid-cols-[min(18%,300px)_minmax(0,1fr)_260px]";
 /** Fast plain JPEG for instant paint; film grade loads on top when ready. */
 const MAIN_PREVIEW_PLAIN_MAX = 1100;
 /** Lab main stage film-render — 896 hits server fast-JPEG path and keeps variant hops snappy. */
@@ -94,7 +94,7 @@ type LabBottomBarProps = {
 
 function LabBottomBar({ canSetFinalResult, onClose, onSetFinalResult }: LabBottomBarProps) {
   return (
-    <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-white/[0.05] bg-[#050505] px-3 py-1.5 sm:px-4">
+    <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-white/[0.05] bg-[#050505] px-3 py-1.5 sm:px-4 max-lg:short:absolute max-lg:short:bottom-0 max-lg:short:right-16 max-lg:short:z-30 max-lg:short:border-0 max-lg:short:bg-transparent max-lg:short:py-0.5">
       <button
         type="button"
         onClick={onClose}
@@ -133,7 +133,6 @@ export function LabCompareModal({
   const isOpen = enabledEntries.length > 0;
 
   const [selectedId, setSelectedId] = useState("");
-  const suppressScrollSyncUntil = useRef(0);
   const [optical, setOptical] = useState<OpticalConsoleState>(OPTICAL_NEUTRAL);
   const [debouncedOptical, setDebouncedOptical] = useState<OpticalConsoleState>(OPTICAL_NEUTRAL);
   const [opticalDrawerOpen, setOpticalDrawerOpen] = useState(false);
@@ -170,7 +169,6 @@ export function LabCompareModal({
 
   const onStripSelect = useCallback(
     (id: string) => {
-      suppressScrollSyncUntil.current = Date.now() + 180;
       setSelectedId(id);
       const nextOptical = entries.find((e) => e.id === id)?.optical ?? OPTICAL_NEUTRAL;
       setOptical(nextOptical);
@@ -304,18 +302,17 @@ export function LabCompareModal({
               onSelect={onStripSelect}
               onWarmFilmPreview={(entry) => preloadFilmPreviewUrl(mainFilmUrl(entry))}
               chosenExport={chosenExport}
-              suppressScrollSyncUntil={suppressScrollSyncUntil}
             />
           </div>
           <div className="hidden min-h-0 lg:flex">{opticalPanel}</div>
         </div>
 
-        <div className="relative z-20 shrink-0 border-t border-white/[0.06] bg-[#0c0c0e]/95 lg:hidden">
+        <div className="relative z-20 shrink-0 border-t border-white/[0.06] bg-[#0c0c0e]/95 max-lg:short:flex max-lg:short:flex-col-reverse lg:hidden">
           <button
             type="button"
             aria-expanded={opticalDrawerOpen}
             onClick={() => setOpticalDrawerOpen((v) => !v)}
-            className="flex w-full items-center justify-between px-4 py-2.5 text-left text-[11px] text-white/55"
+            className="flex w-full items-center justify-between px-4 py-2.5 text-left text-[11px] text-white/55 short:py-1.5"
           >
             <span>光呼吸控制台</span>
             <span className="font-mono text-[10px] text-white/30">{opticalDrawerOpen ? "收起" : "展开"}</span>

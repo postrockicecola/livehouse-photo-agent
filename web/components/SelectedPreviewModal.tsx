@@ -118,7 +118,7 @@ export function SelectedPreviewModal({
 
   return (
     <PreviewModalShell onClose={onClose} variant={variant}>
-      <div className="mx-auto w-full max-w-[1280px] px-[clamp(14px,3.5vw,44px)] pb-24 pt-6 md:pt-10">
+      <div className="w-full px-[clamp(14px,3.5vw,44px)] pb-24 pt-6">
         {rows.length === 0 ? (
           <div className="rounded-[8px] border border-white/[0.08] bg-white/[0.03] px-4 py-8 text-center">
             <p className="text-[14px] text-white/70">暂无可预览照片</p>
@@ -136,7 +136,7 @@ export function SelectedPreviewModal({
         ) : (
           <>
             <PreviewIntro count={rows.length} variant={variant} />
-            <div className="mt-8 md:mt-12">
+            <div className="mt-6">
               <PreviewMosaicGrid rows={rows} indexPad={indexPad} />
             </div>
             <PreviewFooter onClose={onClose} variant={variant} />
@@ -183,7 +183,7 @@ function PreviewModalShell({
         aria-hidden
       />
       <header className="relative z-10 shrink-0 border-b border-white/[0.06] bg-[#0a0a0a]/75 backdrop-blur-xl backdrop-saturate-150">
-        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-4 px-[clamp(14px,3.5vw,44px)] py-4 md:py-5">
+        <div className="flex items-center justify-between gap-4 px-[clamp(14px,3.5vw,44px)] py-3">
           <div className="min-w-0">
             <p className="text-[10px] font-light uppercase tracking-[0.22em] text-white/32">
               {eyebrow}
@@ -222,20 +222,20 @@ function PreviewIntro({
       ? "按检索排序展示命中原图（不套用会话胶片风格）；关闭后可在对话里继续筛选、初选或改风格。"
       : variant === "vibe"
         ? "已套用会话胶片风格；关闭后可在 Lab 微调，或继续对话改风格。"
-        : "双列瀑布无框密铺，完整显示成片效果。";
+        : "无框密铺，完整显示成片效果。";
   return (
-    <header className="border-b border-white/[0.06] pb-6 md:pb-8">
+    <header className="border-b border-white/[0.06] pb-4">
       <div className="flex flex-wrap items-end justify-between gap-6">
         <div>
           <h1 className="text-[clamp(1.5rem,4.5vw,2.25rem)] font-extralight leading-[1.1] tracking-tight text-white">
             {heading}
           </h1>
-          <p className="mt-3 max-w-md text-[13px] font-light leading-relaxed text-white/38">
+          <p className="mt-2 text-[13px] font-light leading-relaxed text-white/38">
             {blurb}
           </p>
         </div>
         <div className="flex items-baseline gap-2 tabular-nums">
-          <span className="text-[clamp(2.5rem,8vw,3.75rem)] font-extralight leading-none text-white/90">
+          <span className="text-[2.5rem] font-extralight leading-none text-white/90">
             {count}
           </span>
           <span className="pb-1 text-[11px] font-light uppercase tracking-[0.16em] text-white/30">photos</span>

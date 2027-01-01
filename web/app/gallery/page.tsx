@@ -132,22 +132,6 @@ export default function GalleryPage() {
         </div>
       ) : null}
       <main className="flex flex-1 flex-col pb-8">
-        {selectedItems.length > 0 ? (
-          <div
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            className="fixed left-1/2 top-2 z-50 flex max-w-[min(18rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-1.5 rounded-[2px] border border-[var(--luma-stroke)] bg-black/45 px-2.5 py-1 font-mono text-[11px] text-white/50 backdrop-blur-[2px]"
-          >
-            <span className="text-white/35" aria-hidden>
-              ✔
-            </span>
-            <span className="tabular-nums tracking-tight">
-              已选 <span className="text-white/70">{selectedItems.length}</span> 张
-            </span>
-          </div>
-        ) : null}
-
         <GalleryHeader
           feed={feed}
           tasteReady={taste.active}
