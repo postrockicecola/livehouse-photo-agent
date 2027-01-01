@@ -18,9 +18,9 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Luma — 视觉推理平台",
+  title: "Luma — 演出照片初选",
   description:
-    "跑在真实演出摄影上的视觉推理平台：把有限的模型预算花在对的照片上，任务可恢复、调用可追踪、效果可评估。",
+    "一个给演出照片做初选的个人项目：用以前的交付记录筛选照片，再交给视觉大模型打分。",
   icons: {
     icon: [{ url: "/brand/luma-icon.png", type: "image/png", sizes: "any" }],
     apple: [{ url: "/brand/luma-icon.png", type: "image/png" }],

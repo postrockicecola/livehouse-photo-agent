@@ -46,18 +46,19 @@ export const GALLERY_SEMANTIC_SUGGESTIONS = [
 ] as const;
 
 export const LANDING_HERO = {
-  title: "把有限的模型预算，花在对的照片上。",
-  subtitle: "一套跑在真实演出摄影上的视觉推理平台：可恢复、可追踪、可评估。",
+  /** One entry per line, so a word is never split. */
+  titleLines: ["一场演出上千张照片，", "让系统先挑一遍。"],
+  subtitle: "先用规则和我以前的交付记录筛一遍，再把其中一部分交给视觉大模型打分。",
   /** Bundled EXIF-stripped copy so the Vercel showcase stays stable. */
   backgroundSrc: "/showcase/landing-hero.jpg",
-  cta: { label: "看结果", href: "#budget" },
+  cta: { label: "看测试结果", href: "#budget" },
 } as const;
 
 /** Size of the real archive behind every number on the page (README, reports/taste). */
 export const LANDING_FACTS = [
   { value: "37", label: "场演出" },
   { value: "66,056", label: "张照片" },
-  { value: "2,297", label: "张真实交付" },
+  { value: "2,297", label: "张最后交付" },
 ] as const;
 
 export type NavLink = {
@@ -67,9 +68,9 @@ export type NavLink = {
 };
 
 export const LANDING_NAV: NavLink[] = [
-  { label: "花得对", href: "#budget" },
-  { label: "跑得稳", href: "#reliability" },
-  { label: "看得清", href: "#observability" },
+  { label: "挑片效果", href: "#budget" },
+  { label: "任务运行", href: "#reliability" },
+  { label: "记录和评测", href: "#observability" },
 ];
 
 /** Holdout replay, copied from reports/taste/admission.json. Percent of delivered moments the VLM saw. */
@@ -95,14 +96,14 @@ export const LANDING_BUDGET_RESULT = {
 } as const;
 
 export const LANDING_RELIABILITY = [
-  { title: "任务可恢复", body: "任务状态存在数据库里，队列只传编号。进程崩溃后能接着跑，过期的 Worker 不会覆盖新结果。" },
-  { title: "并发有上限", body: "模型请求走优先级队列。处理不过来时排队或拒绝，不会把机器压垮。" },
-  { title: "模型可降级", body: "主模型超时或出错时切换到备用模型，并记录这次结果来自哪里。" },
+  { title: "中断后继续", body: "任务状态存在 SQLite 里，Celery 队列只传任务编号。进程崩了可以重新领取任务，旧进程不会覆盖新结果。" },
+  { title: "限制并发", body: "模型请求先进优先级队列，同时处理的数量有上限，排满了就拒绝新请求。" },
+  { title: "备用模型", body: "主模型超时或报错时换备用模型，并记下结果是哪个模型给的。" },
 ] as const;
 
 export const LANDING_OBSERVABILITY = [
-  { title: "每次调用都有记录", body: "任务、模型、耗时、重试和产物写进同一份账本，可以从一张照片追到一次请求。", href: "/infra", link: "打开控制台" },
-  { title: "改动先过评测", body: "用真实交付记录回放，新策略和旧策略在相同调用次数下比较，不达标的结果也照实保留。", href: "/eval", link: "查看评测" },
+  { title: "运行记录", body: "任务状态、用了哪个模型、耗时和重试都存在数据库里，可以在控制台里查。", href: "/infra", link: "打开控制台" },
+  { title: "评测", body: "改了挑片方法，就用以前的演出重跑一遍，和旧方法比。没达标的结果也放在评测页里。", href: "/eval", link: "查看评测" },
 ] as const;
 
 export type LandingBrainCounts = {

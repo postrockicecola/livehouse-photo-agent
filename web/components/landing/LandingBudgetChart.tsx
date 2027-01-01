@@ -23,19 +23,19 @@ export function LandingBudgetChart() {
 
   return (
     <div>
-      <p className="text-sm text-white/60">最终交付的瞬间里，有多少被大模型看到</p>
+      <p className="text-sm text-white/60">最后交付的画面里，有多少送给了大模型（连拍里送了任意一张就算）</p>
       <div className="mt-5 space-y-6">
-        <Bar label="按规则挑选" value={heuristic} tone={HEURISTIC} />
-        <Bar label="按学到的口味挑选" value={taste} tone={TASTE} />
+        <Bar label="按规则筛选" value={heuristic} tone={HEURISTIC} />
+        <Bar label="按交付记录训练的模型" value={taste} tone={TASTE} />
       </div>
 
-      <p className="mt-12 text-sm text-white/60">逐场对比</p>
+      <p className="mt-12 text-sm text-white/60">每场演出（灰点是规则，黄点是模型）</p>
       <ul className="mt-3">
         {shows.map((s, i) => (
           <li
             key={`${s.show}-${i}`}
             className="grid grid-cols-[3.25rem_1fr] items-center gap-3 py-[5px]"
-            title={`${s.show}：规则 ${s.heuristic}%，口味 ${s.taste}%`}
+            title={`${s.show}：规则 ${s.heuristic}%，模型 ${s.taste}%`}
           >
             <span className="text-xs tabular-nums text-white/50">{s.show.slice(5)}</span>
             <span className="relative mx-1 h-2.5">
@@ -55,7 +55,7 @@ export function LandingBudgetChart() {
                 className={`absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ${TASTE}`}
                 style={{ left: `${s.taste}%` }}
               />
-              <span className="sr-only">{`规则 ${s.heuristic}%，口味 ${s.taste}%`}</span>
+              <span className="sr-only">{`规则 ${s.heuristic}%，模型 ${s.taste}%`}</span>
             </span>
           </li>
         ))}
@@ -67,8 +67,8 @@ export function LandingBudgetChart() {
       </div>
 
       <p className="mt-8 text-sm leading-relaxed text-white/55">
-        两种方式的模型调用次数完全相同（5,394 次）。14 场里有 11 场更好，平均提高 4.8 个百分点（95% 区间 1.6 到 8.0）。
-        这是对历史交付的回放，只有一位摄影师的数据；具体到“同一张照片”，差异还不显著。
+        两种方法送给大模型的照片数量一样，都是 5,394 张。14 场里 11 场有提高，平均提高 4.8 个百分点（95% 区间 1.6 到 8.0）。
+        数据只来自我一个人，是用以前的演出回放算出来的，还没在新演出上验证。如果要求送去的正好是最后交付的那一张，两种方法差别不明显。
       </p>
     </div>
   );

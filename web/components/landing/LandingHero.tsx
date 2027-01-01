@@ -1,7 +1,7 @@
 import { LANDING_FACTS, LANDING_HERO } from "@/lib/productIa";
 
 export function LandingHero() {
-  const { title, subtitle, backgroundSrc, cta } = LANDING_HERO;
+  const { titleLines, subtitle, backgroundSrc, cta } = LANDING_HERO;
 
   return (
     <section className="relative flex min-h-[100svh] flex-col justify-end overflow-hidden" aria-label="首页首屏">
@@ -16,10 +16,14 @@ export function LandingHero() {
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0a0a0a]/85 via-[#0a0a0a]/50 to-[#0a0a0a]" />
 
       <div className="relative mx-auto w-full max-w-[80rem] px-5 pb-14 pt-28 sm:px-8 sm:pb-20">
-        <h1 className="max-w-[13em] text-balance text-[clamp(2.25rem,5.4vw,4.5rem)] font-light leading-[1.15] tracking-[-0.02em] text-white/95">
-          {title}
+        <h1 className="text-[clamp(1.5rem,8vw,4.5rem)] font-light leading-[1.15] tracking-[-0.02em] text-white/95">
+          {titleLines.map((line) => (
+            <span key={line} className="block">
+              {line}
+            </span>
+          ))}
         </h1>
-        <p className="mt-5 max-w-xl text-base leading-relaxed text-white/70 sm:text-lg">{subtitle}</p>
+        <p className="mt-5 max-w-2xl text-base leading-relaxed text-white/70 sm:text-lg">{subtitle}</p>
         <a
           href={cta.href}
           className="mt-8 inline-flex rounded-[2px] bg-[rgba(247,244,240,0.94)] px-7 py-3 text-sm text-[#0a0908] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"

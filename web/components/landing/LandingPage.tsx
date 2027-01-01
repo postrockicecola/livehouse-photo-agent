@@ -7,7 +7,7 @@ import { LandingNav } from "./LandingNav";
 import { LandingPhotoStrip } from "./LandingPhotoStrip";
 import { LandingSection } from "./LandingSection";
 
-/** One claim, three proofs: spends the budget well → keeps running → shows its work. */
+/** What it is, whether the photo selection works, how jobs run, where to check. */
 export function LandingPage() {
   return (
     <div className="landing-shell studio-grain relative min-h-screen bg-[var(--luma-bg)] text-[var(--luma-text)]">
@@ -17,8 +17,8 @@ export function LandingPage() {
 
         <LandingSection
           id="budget"
-          title="花得对"
-          lead="一晚上千张照片，最后只交付大约 3.5%，不可能每张都让大模型看。系统从过去真正交付过的照片里学习口味，再决定哪些值得送去分析。"
+          title="先挑哪些给大模型看"
+          lead="一场演出最后交付的照片大约占 3.5%。每张都让大模型看太慢，所以先筛一遍。我用自己以前交付过的照片训练了一个小模型来做这件事，下面是它和原来按规则筛选的对比。"
         >
           <LandingBudgetChart />
         </LandingSection>
@@ -27,8 +27,8 @@ export function LandingPage() {
 
         <LandingSection
           id="reliability"
-          title="跑得稳"
-          lead="处理一场演出要几分钟到几小时，中途进程会崩，模型会变慢。系统要能自己撑过去。"
+          title="任务怎么跑"
+          lead="处理一场演出要几分钟到几小时，中间可能会崩溃或者超时，所以做了这几件事。"
         >
           <dl className="divide-y divide-white/[0.08]">
             {LANDING_RELIABILITY.map((item) => (
@@ -40,7 +40,7 @@ export function LandingPage() {
           </dl>
         </LandingSection>
 
-        <LandingSection id="observability" title="看得清" lead="出了问题能查到是哪一步，改了策略能说清有没有变好。">
+        <LandingSection id="observability" title="记录和评测" lead="用来查问题，也用来判断改动有没有用。">
           <div className="grid gap-10 sm:grid-cols-2">
             {LANDING_OBSERVABILITY.map((item) => (
               <div key={item.title}>
