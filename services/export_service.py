@@ -52,10 +52,10 @@ from utils.session_vibe import read_session_vibe
 logger = logging.getLogger(__name__)
 
 # 批量导出 JPEG 默认套用的胶片型号（预览 / alternate 等非显式胶片分支）。
-_DEFAULT_EXPORT_JPEG_FILM = "film_cinestill_800t"
+_DEFAULT_EXPORT_JPEG_FILM = "film_default"
 # 与 Lab 浏览器缓存隔离；改动渲染结果时要换 tag，避免命中旧版缓存条目。
-_PREVIEW_CACHE_TAG = "exportFilmV17"
-_RAW_CACHE_TAG = "exportFilmRawDevelopV2"
+_PREVIEW_CACHE_TAG = "exportFilmV19"
+_RAW_CACHE_TAG = "exportFilmRawDevelopV4"
 
 
 class ExportImageSpec(BaseModel):

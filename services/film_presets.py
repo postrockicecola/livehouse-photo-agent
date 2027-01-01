@@ -13,8 +13,9 @@ import numpy as np
 from op_kernel import (
     apply_black_mist_film,
     apply_cinestill_800t,
-    apply_film_default,
+    apply_film_luminous,
     apply_film_retro_literary_portrait,
+    apply_film_vintage,
     apply_film_wong_kar_wai,
     apply_livehouse_cold_film_v2,
     apply_livehouse_cold_film_v3,
@@ -33,7 +34,7 @@ def _stock(**params: object) -> FilmGrade:
 
 # Order is part of the contract: it is the order shown to the vibe resolver LLM.
 FILM_GRADES: dict[str, FilmGrade] = {
-    "film_default": apply_film_default,
+    "film_default": apply_film_luminous,
     "film_livehouse": apply_livehouse_film,
     "film_cinestill_800t": apply_cinestill_800t,
     # CineStill 50D — daylight cinema, neutral-warm, light halation.
@@ -249,6 +250,7 @@ FILM_GRADES: dict[str, FilmGrade] = {
     ),
     "film_wong_kar_wai": apply_film_wong_kar_wai,
     "film_retro_literary_portrait": apply_film_retro_literary_portrait,
+    "film_vintage": apply_film_vintage,
 }
 
 FILM_VARIANT_IDS: tuple[str, ...] = tuple(FILM_GRADES)

@@ -26,7 +26,7 @@ GALLERY_CINESTILL_VARIANT = "film_default"
 # Keep in sync with ``web/lib/galleryDisplayUrl.ts`` ``GALLERY_FILM_THUMB_MAX_SIDE``.
 GALLERY_CINESTILL_MAX_SIDE = 720
 # Match ``api/gallery_routes.get_film_render``.
-GALLERY_CINESTILL_CACHE_EXTRA = "defaultFilm5"
+GALLERY_CINESTILL_CACHE_EXTRA = "defaultFilm7"
 
 
 def _env_truthy(name: str, default: str = "1") -> bool:

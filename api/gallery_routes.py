@@ -342,7 +342,7 @@ def get_film_render(
     cache_root = runtime_dir(base_dir, create=True) / "film_render_cache"
     # Bust disk cache when a variant's grade changes (same variant id, new look).
     if variant == "film_default":
-        lab_film_cache_extra = "defaultFilm5"
+        lab_film_cache_extra = "defaultFilm7"
     elif variant == "film_cold_v2":
         lab_film_cache_extra = "warmOrange7"
     elif variant == "film_cold_v4":

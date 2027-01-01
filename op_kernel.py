@@ -2272,8 +2272,112 @@ def film_emulation_grade(
     return (np.clip(img, 0, 1) * 255).astype(np.uint8)
 
 
-def apply_film_default(img_rgb: np.ndarray) -> np.ndarray:
-    """Adaptive warm vintage default — bright gloss, shaped blacks, visible grain."""
+_OKLAB_LMS = np.array(
+    [[0.4122214708, 0.5363325363, 0.0514459929],
+     [0.2119034982, 0.6806995451, 0.1073969566],
+     [0.0883024619, 0.2817188376, 0.6299787005]], dtype=np.float32,
+)
+_OKLAB_LAB = np.array(
+    [[0.2104542553, 0.7936177850, -0.0040720468],
+     [1.9779984951, -2.4285922050, 0.4505937099],
+     [0.0259040371, 0.7827717662, -0.8086757660]], dtype=np.float32,
+)
+_OKLAB_LMS_INV = np.linalg.inv(_OKLAB_LMS).astype(np.float32)
+_OKLAB_LAB_INV = np.linalg.inv(_OKLAB_LAB).astype(np.float32)
+
+
+def linear_to_oklab(lin: np.ndarray) -> np.ndarray:
+    return np.cbrt(np.maximum(lin @ _OKLAB_LMS.T, 0.0)) @ _OKLAB_LAB.T
+
+
+def oklab_to_srgb_u8(lab: np.ndarray) -> np.ndarray:
+    """Out-of-range colors move towards their own brightness; clipping one channel would shift the hue."""
+    img = np.power(lab @ _OKLAB_LAB_INV.T, 3) @ _OKLAB_LMS_INV.T
+    y = np.clip(img @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32), 0.0, 1.0)[:, :, None]
+    spread = img - y
+    top = spread.max(axis=2, keepdims=True)
+    bottom = spread.min(axis=2, keepdims=True)
+    fit = np.minimum((1.0 - y) / np.maximum(top, 1e-5), y / np.maximum(-bottom, 1e-5))
+    img = np.power(np.clip(y + spread * np.clip(fit, 0.0, 1.0), 0.0, 1.0), 1 / 2.2)
+    return (img * 255.0 + 0.5).astype(np.uint8)
+
+
+def _hue_weight(hue: np.ndarray, center_deg: float, width_deg: float) -> np.ndarray:
+    """1 at ``center_deg``, falling to 0 at ``width_deg`` away."""
+    away = np.abs((hue - np.deg2rad(center_deg) + np.pi) % (2 * np.pi) - np.pi)
+    return np.clip(1.0 - away / np.deg2rad(width_deg), 0.0, 1.0)
+
+
+def apply_film_luminous(img_rgb: np.ndarray, seed: int | None = DEFAULT_RENDER_SEED) -> np.ndarray:
+    """The default look. Bright but soft, for phone feeds: stage light spills, highlights turn to cream, colors stay dense.
+
+    Color work happens in OKLab so that lifting the brightness neither fades nor shifts a hue.
+    """
+    lin = np.power(img_rgb.astype(np.float32) / 255.0, 2.2)
+    h, w = lin.shape[:2]
+    long_side = max(h, w)
+    step = max(1, long_side // 512)
+    p50, p93 = np.percentile(linear_to_oklab(lin[::step, ::step])[:, :, 0], (50.0, 93.0))
+
+    # Exposure follows the lit part of the frame (OKLab lightness is the cube root of light).
+    gain = float(np.clip(0.86 / max(float(p93), 0.1), 0.95, 1.38))
+    lin *= gain**3
+
+    # Diffusion: bright light spills over its surroundings in its own, slightly warmed color.
+    shrink = max(1, long_side // 700)
+    small = cv2.resize(lin, (max(1, w // shrink), max(1, h // shrink)), interpolation=cv2.INTER_AREA)
+    lit = np.clip((_lh_luminance(small) - 0.16) / 0.5, 0.0, 1.0)[:, :, None]
+    source = np.minimum(small, 1.2) * lit
+    spill = np.zeros_like(source)
+    for radius, weight in ((0.006, 0.40), (0.020, 0.35), (0.060, 0.25)):
+        spill += weight * cv2.GaussianBlur(source, (0, 0), max(0.3, max(small.shape) * radius))
+    spill = cv2.resize(spill, (w, h), interpolation=cv2.INTER_LINEAR)
+    spill *= np.array([1.06, 1.0, 0.92], dtype=np.float32)
+    lin += 0.28 * spill * (1.0 - 0.6 * np.clip(lin, 0.0, 1.0))
+
+    lab = linear_to_oklab(lin)
+    light = lab[:, :, 0]
+    chroma = np.hypot(lab[:, :, 1], lab[:, :, 2])
+    hue = np.arctan2(lab[:, :, 2], lab[:, :, 1])
+
+    # Tone: lift the midtones, keep the black stage black, roll highlights off with a long shoulder.
+    gamma = float(np.clip(np.log(0.50) / np.log(np.clip(p50 * gain, 0.05, 0.9)), 0.78, 1.0))
+    light += (np.power(np.maximum(light, 0.0), gamma) - light) * np.clip((light - 0.12) / 0.25, 0.0, 1.0)
+    light *= 1.0 - 0.10 * np.clip(1.0 - light / 0.38, 0.0, 1.0)
+    knee, room = 0.68, 0.30
+    light = np.where(light > knee, knee + room * (1.0 - np.exp(-np.maximum(light - knee, 0.0) / room)), light)
+
+    # Color: cobalt instead of screen blue, true red instead of orange, skin left alone.
+    blue = _hue_weight(hue, 258.0, 50.0)
+    red = _hue_weight(hue, 28.0, 26.0) * np.clip((chroma - 0.14) / 0.08, 0.0, 1.0)
+    skin = _hue_weight(hue, 55.0, 32.0) * np.clip((0.17 - chroma) / 0.06, 0.0, 1.0)
+    hue -= 0.14 * blue + 0.05 * red
+    # Magenta LEDs are already the most saturated light on stage; boosting them looks fluorescent on skin.
+    magenta = np.minimum(1.0, 1.6 * _hue_weight(hue, 340.0, 44.0))
+    chroma *= (1.14 - 0.14 * skin) * (1.0 + 0.10 * blue) * (1.0 - 0.48 * magenta)
+    hue += 0.16 * magenta
+    chroma = np.where(chroma > 0.15, 0.15 + 0.10 * (1.0 - np.exp(-np.maximum(chroma - 0.15, 0.0) / 0.10)), chroma)
+    chroma *= 1.0 - 0.45 * np.clip((light - 0.80) / 0.20, 0.0, 1.0)
+    # Like dye on film, strong color is also a little deeper.
+    light *= 1.0 - 0.08 * np.power(np.clip(chroma / 0.22, 0.0, 1.0), 1.5) * (1.0 - skin)
+    light += 0.018 * skin * np.clip((light - 0.35) / 0.3, 0.0, 1.0)
+
+    # Cream highlights against cool shadows.
+    high = np.clip((light - 0.55) / 0.35, 0.0, 1.0)
+    low = np.clip((0.42 - light) / 0.3, 0.0, 1.0) * np.clip(light / 0.12, 0.0, 1.0)
+    a = chroma * np.cos(hue) + 0.005 * high - 0.006 * low
+    b = chroma * np.sin(hue) + 0.018 * high - 0.014 * low
+
+    grain = np.random.default_rng(seed).standard_normal((h, w), dtype=np.float32)
+    grain = cv2.GaussianBlur(grain, (0, 0), max(0.55, long_side / 2600))
+    grain *= 0.009 / max(float(grain.std()), 1e-6)
+    light += grain * np.clip(light / 0.2, 0.0, 1.0) * (1.0 - 0.6 * np.clip((light - 0.6) / 0.4, 0.0, 1.0))
+
+    return oklab_to_srgb_u8(np.stack([light, a, b], axis=2))
+
+
+def apply_film_vintage(img_rgb: np.ndarray) -> np.ndarray:
+    """Adaptive warm vintage — bright gloss, shaped blacks, visible grain."""
     img = img_rgb.astype(np.float32) / 255.0
     h, w = img.shape[:2]
     eps = 1e-6

@@ -16,6 +16,7 @@ from services.path_service import PathResolver
 from services.image_service import read_exif_orientation_tag
 from services.optical_params import OpticalConsoleParams
 from services.edit_adjustments import EditAdjustments
+from services.raw_develop import develop_like_camera
 
 # VLM-driven per-image grade ("Automated"). Not a fixed preset — params come per request.
 AUTOMATED_VARIANT_ID = "film_automated"
@@ -172,12 +173,18 @@ def load_rgb_u8(
     *,
     raw_half_size: bool = False,
     preserve_raw_highlights: bool = False,
+    match_camera: bool = False,
 ) -> np.ndarray:
+    """``match_camera``: give a RAW the brightness and color of its embedded camera JPEG."""
     ext = image_path.suffix.lower()
     if ext in _RAW_EXT:
         import rawpy  # type: ignore
 
         with rawpy.imread(str(image_path)) as raw:
+            if match_camera:
+                developed = develop_like_camera(raw, half_size=raw_half_size)
+                if developed is not None:
+                    return developed
             raw_options: dict[str, object] = {}
             if preserve_raw_highlights:
                 # LibRaw's default clips roughly the brightest 1%; concert
@@ -274,7 +281,7 @@ def apply_grade_intensity(
 
 _STYLE_BRIGHTNESS_BIAS_EV: dict[str, float] = {
     # Preserve the intended mood while keeping all presets inside a common readability envelope.
-    "film_default": 0.18,
+    "film_vintage": 0.18,
     "film_gold_200": -0.08,
     "film_expired_slide": -0.10,
     "film_wong_kar_wai": -0.08,
@@ -288,6 +295,10 @@ _STYLE_BRIGHTNESS_BIAS_EV: dict[str, float] = {
     "film_sunset_chrome": 0.08,
     "film_retro_literary_portrait": 0.08,
 }
+
+
+# These set their own exposure; pulling them back towards the source would undo the look.
+_SELF_EXPOSED_VARIANTS = frozenset({AUTOMATED_VARIANT_ID, "film_default"})
 
 
 def _sample_luminance(rgb_u8: np.ndarray, max_side: int = 768) -> np.ndarray:
@@ -418,7 +429,8 @@ def render_film_to_cache(
         load_rgb_u8(
             src_path,
             raw_half_size=raw_half_size,
-            preserve_raw_highlights=variant_id == "film_default",
+            preserve_raw_highlights=variant_id in ("film_default", "film_vintage"),
+            match_camera=variant_id == "film_default",
         ),
         max_side,
         variant_id,
@@ -429,7 +441,7 @@ def render_film_to_cache(
         processed,
         variant_id,
         manual_exposure_ev=optical.exposure if optical else 0.0,
-        adaptive=variant_id != AUTOMATED_VARIANT_ID,
+        adaptive=variant_id not in _SELF_EXPOSED_VARIANTS,
     )
     processed = apply_grade_intensity(rgb, processed, inten)
     im = Image.fromarray(processed)

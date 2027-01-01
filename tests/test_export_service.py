@@ -92,7 +92,7 @@ def test_alternate_jpeg_is_tried_first_then_the_preview(session):
 def test_unknown_variant_is_reported_and_default_film_used(session):
     result = session.export({"file": "A.jpg", "film_variant": "film_nope"})
     assert result["errors"] == ["A.jpg: 未知胶片型号 film_nope"]
-    assert {r["variant_id"] for r in session.renders} == {"film_cinestill_800t"}
+    assert {r["variant_id"] for r in session.renders} == {"film_default"}
 
 
 def test_failed_auto_grade_is_not_reported_as_unknown_variant(session):
@@ -107,7 +107,7 @@ def test_failed_auto_grade_is_not_reported_as_unknown_variant(session):
 
 @pytest.mark.parametrize("matched,variant,intensity", [
     (True, "film_portra_400", 1.2),
-    (False, "film_cinestill_800t", 1.0),
+    (False, "film_default", 1.0),
 ])
 def test_session_vibe_applies_only_when_matched(session, matched, variant, intensity):
     session.vibe = {"matched": matched, "film_variant": "film_portra_400", "intensity": 1.2}

@@ -4,7 +4,8 @@ export const AUTOMATED_FILM_VARIANT = "film_automated";
 /** ``op_kernel`` film looks in Lab strip order (must match backend ``FILM_VARIANT_IDS``). */
 export const FILM_VARIANT_LABELS: Record<string, string> = {
   film_automated: "Automated · AI 智能修图",
-  film_default: "Film · Default",
+  film_default: "Film · Default 亮润",
+  film_vintage: "Film · Vintage 暖调复古",
   film_livehouse: "Film · Livehouse",
   film_cinestill_800t: "Film · Cinestill 800T",
   film_cinestill_50d: "Film · Cinestill 50D",
